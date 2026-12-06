@@ -30,6 +30,7 @@ def write_launch_proc(
     held: Optional[Path] = None,
     ns: Optional[Tuple[str, str]] = NS,
     start: int = 100,
+    children: Optional[Tuple[int, ...]] = None,
 ) -> Path:
     """One /proc/<pid> folder with the facts the launcher walk reads."""
     folder = root / str(pid)
@@ -41,6 +42,11 @@ def write_launch_proc(
         f"{pid} (a) b) S {ppid} 1 1 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 {start} 0 0\n"
     )
     (folder / "cwd").symlink_to(cwd)
+    if children is not None:
+        (folder / "task" / str(pid)).mkdir(parents=True)
+        (folder / "task" / str(pid) / "children").write_text(
+            "".join(f"{child} " for child in children)
+        )
     if held is not None:
         (folder / "fd").mkdir()
         (folder / "fd" / "9").symlink_to(held)
@@ -124,6 +130,7 @@ class Machine:
         client_ns: Tuple[str, str] = NS,
         tool_ns: Tuple[str, str] = NS,
         launcher_env: Tuple[str, ...] = (),
+        launcher_children: Optional[Tuple[int, ...]] = (20,),
     ) -> None:
         write_launch_proc(
             self.proc,
@@ -151,6 +158,7 @@ class Machine:
             held=held or self.script,
             ns=launcher_ns,
             env=launcher_env,
+            children=launcher_children,
         )
 
     # A native tool started through the launcher: a client (10) under the tool (20)
@@ -162,6 +170,7 @@ class Machine:
         held: Optional[Path] = None,
         launcher_argv: Optional[Tuple[str, ...]] = None,
         tool_ns: Tuple[str, str] = NS,
+        launcher_children: Optional[Tuple[int, ...]] = (20,),
     ) -> None:
         write_launch_proc(
             self.proc,
@@ -185,6 +194,7 @@ class Machine:
             argv=launcher_argv or (str(self.launcher), str(self.native)),
             ppid=1,
             held=held or self.native,
+            children=launcher_children,
         )
 
 

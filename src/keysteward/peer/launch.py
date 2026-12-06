@@ -260,6 +260,13 @@ class LauncherRules:
                 return _refuse("launcher-disagreement")
         elif below is None or below.exe_id != self._pin.interpreter:
             return _refuse("interpreter")
+        # The process below must be the one the launcher forked, not a child that was
+        # forked before the launcher took over its parent's pid. The launcher refuses
+        # to start with a child; this is the broker's own reading of the same fact.
+        if info.children is None:
+            return _refuse("unreadable")
+        if info.children != {below.pid}:
+            return _refuse("launcher-disagreement")
         if not is_trusted_program(real, self._own_uid, name):
             return _refuse("launcher-script-unsanctioned")
         return Step(tool=name, anchor=info)

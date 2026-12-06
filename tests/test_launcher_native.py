@@ -489,6 +489,118 @@ def test_the_same_forgery_passes_the_argv_reading_rules_so_the_proof_can_fail(
         old.server.stop()
 
 
+# -------- L4b: a child that was forked before the launcher took over its parent --------
+
+# Runs as the pinned interpreter, forked by the parent before the parent turned into the
+# launcher. It waits until its parent is the launcher holding the waiter, then asks.
+PRIOR_CHILD = """\
+import json, os, socket, sys, time
+socket_path, ready, go, launcher = sys.argv[1:5]
+deadline = time.time() + 8
+while time.time() < deadline:
+    try:
+        if os.readlink(f"/proc/{os.getppid()}/exe") == launcher and os.path.exists(ready):
+            break
+    except OSError:
+        pass
+    time.sleep(0.05)
+else:
+    print("gone")
+    sys.exit(0)
+conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+conn.connect(socket_path)
+conn.sendall(json.dumps({"v": 1, "service": "ALPHA_API_KEY"}).encode() + b"\\n")
+print(json.loads(conn.recv(4096)).get("code", "ok"))
+open(go, "w").close()
+"""
+# The parent: forks the child, then becomes the launcher on a sanctioned script.
+PRIOR_PARENT = """\
+import os, sys
+launcher, waiter, ready, go, socket_path, interpreter, child = sys.argv[1:8]
+if os.fork() == 0:
+    os.execv(interpreter, [interpreter, "-I", child, socket_path, ready, go, launcher])
+os.execv(launcher, [launcher, waiter, ready, go])
+"""
+
+
+def run_prior_child(
+    live: Live, short_dir: Path
+) -> "subprocess.CompletedProcess[bytes]":
+    waiter = write_tool(live.bin, "waiter", live.launcher, WAIT)
+    live.sanctioned["waiter"] = str(waiter)
+    live.rig.server.stop()
+    live.rig = Rig(short_dir, live.verifier(), name="prior")
+    child, parent = short_dir / "child.py", short_dir / "parent.py"
+    child.write_text(PRIOR_CHILD)
+    parent.write_text(PRIOR_PARENT)
+    ready, go = short_dir / "ready", short_dir / "go"
+    return subprocess.run(
+        [
+            interpreter_choice(),
+            "-I",
+            str(parent),
+            str(live.launcher),
+            str(waiter),
+            str(ready),
+            str(go),
+            live.rig.path,
+            live.pin.interpreter_path,
+            str(child),
+        ],
+        capture_output=True,
+        env=clean_env(),
+        timeout=60,
+    )
+
+
+def test_a_child_forked_before_the_exec_into_the_launcher_is_not_served(
+    live, short_dir
+):
+    done = run_prior_child(live, short_dir)
+    assert done.stdout.decode().strip() in {"gone", "peer-refused"}, (
+        done.stdout,
+        done.stderr[-300:],
+    )
+
+
+@pytest.mark.parametrize(
+    "fork_call",
+    [
+        "os.fork()",
+        # No exit signal: a plain wait skips this child, so only a wait for every kind sees it.
+        "ctypes.CDLL(None, use_errno=True).syscall(220 if os.uname().machine == 'aarch64' else 56, 0, 0, 0, 0, 0)",
+    ],
+    ids=["fork", "clone-without-exit-signal"],
+)
+def test_the_launcher_refuses_to_start_with_a_child_it_did_not_fork(
+    native, short_dir, fork_call
+):
+    script = short_dir / "quiet.py"
+    script.write_text("print('ran')\n")
+    parent = short_dir / "refuse-parent.py"
+    parent.write_text(
+        "import ctypes, os, sys, time\n"
+        f"if {fork_call} == 0:\n"
+        "    time.sleep(5)\n"
+        "    os._exit(0)\n"
+        "os.execv(sys.argv[1], [sys.argv[1], sys.argv[2]])\n"
+    )
+    done = subprocess.run(
+        [
+            interpreter_choice(),
+            "-I",
+            str(parent),
+            str(native / plaunch.LAUNCHER_FILE),
+            str(script),
+        ],
+        capture_output=True,
+        env=clean_env(),
+        timeout=60,
+    )
+    assert done.returncode == 126 and b"ran" not in done.stdout, done.stderr
+    assert b"child" in done.stderr
+
+
 # -------- L6: the environment, the build, the compiled list --------
 
 C_SOURCE = SOURCE.read_text()
@@ -607,7 +719,7 @@ def source_findings(source: str) -> List[str]:
 
 def test_the_launcher_source_has_one_fork_one_execv_and_no_forbidden_call():
     assert source_findings(C_SOURCE) == []
-    assert len(C_SOURCE.splitlines()) < 200
+    assert len(C_SOURCE.splitlines()) < 220
 
 
 @pytest.mark.parametrize(

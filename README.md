@@ -63,7 +63,7 @@ Four older names run the same code with the same output and exit codes (only `--
 
 ## Linux launcher: what ships and how to check it
 
-The Linux wheels (x86_64 and aarch64) carry one small native file, `keysteward/_native/ks-launch`, built from `native/ks-launch.c` (under 200 lines, static, no library). The pure wheel and the source distribution carry none. `start` prints the launcher's path and SHA-256 before the approval; compare it with the `ks-launch-<arch>.sha256` file attached to the release.
+The Linux wheels (x86_64 and aarch64) carry one small native file, `keysteward/_native/ks-launch`, built from `native/ks-launch.c` (under 220 lines, static, no library). The pure wheel and the source distribution carry none. `start` prints the launcher's path and SHA-256 before the approval; compare it with the `ks-launch-<arch>.sha256` file attached to the release.
 
 The release builds the launcher twice per architecture on separate runners, from one container image pinned by digest, and fails unless the two files are identical. That shows the build is deterministic for that toolchain. It does not show that a different compiler gives the same bytes. To rebuild it yourself on the same toolchain:
 

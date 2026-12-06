@@ -10,7 +10,7 @@
  * executable, its held file, its argument vector) is kernel fact that no other process
  * can rewrite while Yama stands at level 2.
  *
- * Keep it under 200 lines: it is reviewed as security code.
+ * Keep it under 220 lines: it is reviewed as security code.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -72,6 +72,17 @@ static void check_environment(void) {
         size_t length = equals ? (size_t)(equals - *entry) : strlen(*entry);
         if (refused_name(*entry, length)) refuse("refused, the environment holds a name that loads code", NULL);
     }
+}
+
+/* A child that was forked before this process took over its parent's pid would sit under the
+ * launcher beside the real one and could be taken for it. Any live child, of any kind (__WALL
+ * counts the ones a plain wait skips), is a refusal. With none, no descendant exists to be
+ * handed over later by a subreaper flag that survived exec. */
+static void refuse_inherited_children(void) {
+    int status;
+    pid_t found;
+    while ((found = waitpid(-1, &status, WNOHANG | __WALL)) > 0) {}
+    if (found == 0 || errno != ECHILD) refuse("refused, it already has a child", NULL);
 }
 
 /* Opens the resolved script read-only and places it at descriptor 9, whatever was there. */
@@ -168,6 +179,7 @@ int main(int argc, char **argv) {
     char resolved[PATH_MAX], interpreter[PATH_MAX];
     if (argc < 2) refuse("usage: ks-launch SCRIPT [ARGUMENTS]", NULL);
     check_environment();
+    refuse_inherited_children();
     if (realpath(argv[1], resolved) == NULL) refuse("the script path does not resolve", argv[1]);
     hold_script(resolved);
     int native = holds_elf();
