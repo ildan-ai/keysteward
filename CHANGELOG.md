@@ -8,6 +8,7 @@ The first release. macOS and Linux serve. Windows ships and does not serve: `ser
 
 ### Changed
 
+- The interpreter flags accepted before a listed script are now set per interpreter family (Python, zsh `-f`, and none for bash, sh, dash, node, ruby and perl) instead of one shared set. A shared set let `sh -s /listed/script < code` and `perl -I /listed/dir -e code` run other code while the named script never ran. The macOS and Windows peer checks both use the table.
 - On Windows `keysteward.client.request` and the `start`, `stop`, `status` and `request` commands refuse before they open the pipe, because nothing serves the pipe in this release. The threat model no longer says a driven program "cannot read the key": the reflection scan refuses a response that carries the key in a listed complete form, and a split, prefix or an encoded form the scan does not list is not caught.
 
 ### Added

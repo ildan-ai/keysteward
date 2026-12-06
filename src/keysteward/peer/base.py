@@ -64,9 +64,24 @@ INJECTION_ENV_PREFIXES = ("DYLD_", "LD_", "BASH_FUNC_")
 # the second changes how .pth files decode.
 PYTHON_ENV_PREFIX = "PYTHON"
 PYTHON_ENV_ALLOWED = frozenset({"PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE"})
-# An interpreter flag before the script that changes nothing about what runs.
-# Every other flag before the script is refused, which covers -c, -m and -.
-HARMLESS_INTERPRETER_FLAGS = frozenset({"-u", "-B", "-E", "-s", "-S", "-I", "-P", "-f"})
+# Interpreter flags before the script that change nothing about what runs, per
+# interpreter family. A flag is only harmless for the family that defines it: -s makes
+# a shell read its program from stdin (the script path becomes $1), -I is an include
+# folder for perl and ruby, and -E is code for them. Every flag outside the family's
+# set is refused, which covers -c, -m and -.
+PYTHON_HARMLESS_FLAGS = frozenset({"-u", "-B", "-E", "-s", "-S", "-I", "-P"})
+# zsh reads the user's startup files before the script; -f only turns them off.
+HARMLESS_FLAGS_BY_NAME = {"zsh": frozenset({"-f"})}
+
+
+def harmless_flags(name: str) -> "frozenset[str]":
+    """The flags that may precede the script for the interpreter called `name`."""
+    name = name.lower()
+    if name.startswith("python"):
+        return PYTHON_HARMLESS_FLAGS
+    return HARMLESS_FLAGS_BY_NAME.get(name, frozenset())
+
+
 INTERPRETER = re.compile(r"^(python[\d.]*|node|bash|sh|zsh|dash|ruby|perl)$")
 PYTHON_PROGRAM = re.compile(r"^python[\d.]*$")
 # A Python tool the broker sanctions must run isolated: -I alone, or -E with -s and
@@ -232,13 +247,15 @@ class PathRules:
         if any(is_injection_env(name) for name in info.env_names):
             return _REFUSED
         executable = os.path.realpath(info.exec_path)
-        if not INTERPRETER.match(os.path.basename(executable).lower()):
+        base = os.path.basename(executable).lower()
+        if not INTERPRETER.match(base):
             return executable
+        allowed = harmless_flags(base)
         for argument in info.argv[1:]:
             if not argument.startswith("-"):
                 # A relative script path cannot be tied to a file safely.
                 return os.path.realpath(argument) if os.path.isabs(argument) else None
-            if argument not in HARMLESS_INTERPRETER_FLAGS:
+            if argument not in allowed:
                 return _REFUSED
         return None
 
