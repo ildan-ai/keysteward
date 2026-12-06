@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Run exactly what CI runs in the lint job, so a green run here means a green
+# lint job. CI installs the tools from constraints-dev.txt; this script installs
+# nothing.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+echo "== ruff check =="
+ruff check .
+echo "== ruff format --check =="
+ruff format --check .
+echo "== mypy =="
+mypy
+echo "all static checks passed"
