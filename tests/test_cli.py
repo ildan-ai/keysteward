@@ -1,0 +1,183 @@
+"""start, stop and status as Python commands (they were shell scripts)."""
+
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Dict
+
+import pytest
+
+from keysteward import cli
+from keysteward import config as cfg
+from test_broker import (
+    BROKER_ARGV,
+    SENTINEL,
+    START_ARGV,
+    STATUS_ARGV,
+    STOP_ARGV,
+    needs_a_served_platform,
+    start_env,
+    toml_text,
+    write_tool,
+)
+
+
+def pid_of(env: Dict[str, str]) -> int:
+    pidfile = Path(env["XDG_STATE_HOME"]) / "key-broker" / "pid"
+    return int(pidfile.read_text().splitlines()[0])
+
+
+@pytest.fixture
+def broker(short_dir):
+    """A stand-in broker started by the start command; always stopped after."""
+    if sys.platform.startswith("linux") and "linux" not in cfg.MEASURED_PLATFORMS:
+        pytest.skip(
+            "the daemon refuses to serve on Linux until the peer check is measured there"
+        )
+    env = start_env(short_dir, KEY_BROKER_STAND_IN_VALUE=SENTINEL)
+    started = subprocess.run(START_ARGV, capture_output=True, env=env, timeout=60)
+    assert started.returncode == 0, started.stderr
+    yield env, started
+    stopped = subprocess.run(STOP_ARGV, capture_output=True, env=env, timeout=60)
+    assert stopped.returncode == 0, (
+        f"stop failed: returncode={stopped.returncode} "
+        f"stdout={stopped.stdout!r} stderr={stopped.stderr!r}"
+    )
+
+
+def test_a_second_start_refuses_and_asks_for_no_second_approval(short_dir, broker):
+    env, _ = broker
+    again = subprocess.run(START_ARGV, capture_output=True, env=env, timeout=60)
+    assert again.returncode == 1
+    assert b"already running" in again.stderr
+    # One read of the keys, so one prompt: the daemon announced itself once.
+    log = Path(env["KEY_BROKER_LOG"]).read_text()
+    assert log.count("serving STAND-IN values") == 1
+
+
+def test_start_refuses_for_a_marker_the_config_adds(short_dir):
+    env = start_env(short_dir, MY_AGENT_MARKER="1")
+    tool = write_tool(short_dir)
+    config = Path(env["KEY_BROKER_CONFIG"])
+    config.write_text(
+        toml_text(
+            {
+                "services": ["EXAMPLE_API_KEY"],
+                "sanctioned": {"my-llm-cli": str(tool)},
+                "agent_env_markers": ["MY_AGENT_MARKER"],
+            }
+        )
+    )
+    result = subprocess.run(START_ARGV, capture_output=True, env=env, timeout=60)
+    assert result.returncode == 1
+    assert b"operator's act" in result.stderr
+    assert not (short_dir / "state" / "key-broker" / "pid").exists()
+
+
+def test_the_started_broker_is_its_own_session_so_a_closing_terminal_cannot_stop_it(
+    broker,
+):
+    env, _ = broker
+    pid = pid_of(env)
+    assert os.getsid(pid) == pid
+    assert os.getpgid(pid) == pid
+    assert os.getsid(pid) != os.getsid(os.getpid())
+
+
+def test_start_prints_what_it_will_trust_before_it_asks_for_the_approval(broker):
+    _, started = broker
+    out = started.stdout.decode()
+    assert "my-llm-cli" in out
+    assert out.index("my-llm-cli") < out.index("approve the 1Password prompt")
+
+
+def test_no_output_of_the_commands_or_the_log_holds_a_value(short_dir, broker):
+    env, started = broker
+    status = subprocess.run(STATUS_ARGV, capture_output=True, env=env, timeout=60)
+    log = Path(env["KEY_BROKER_LOG"]).read_text()
+    for text in (started.stdout, started.stderr, status.stdout, status.stderr):
+        assert SENTINEL.encode() not in text
+    assert SENTINEL not in log
+
+
+@needs_a_served_platform
+def test_stop_never_signals_a_process_whose_start_time_does_not_match(short_dir):
+    """A recycled pid that runs the broker's command line is still not signalled."""
+    env = start_env(short_dir)
+    config = env["KEY_BROKER_CONFIG"]
+    other = subprocess.Popen(
+        [*BROKER_ARGV, "--config", config],
+        env=env,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        deadline = time.monotonic() + 20
+        while (
+            not Path(env["KEY_BROKER_STATUS"]).exists() and time.monotonic() < deadline
+        ):
+            time.sleep(0.1)
+        command = cli._ps(other.pid, "command")
+        state = Path(env["XDG_STATE_HOME"]) / "key-broker"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "pid").write_text(
+            f"{other.pid}\nThu Jan  1 00:00:00 1970\n{command}\n"
+        )
+        result = subprocess.run(STOP_ARGV, capture_output=True, env=env, timeout=60)
+        assert result.returncode == 0
+        assert b"nothing was signalled" in result.stdout
+        assert other.poll() is None
+        assert not (state / "pid").exists()
+    finally:
+        other.send_signal(signal.SIGTERM)
+        other.wait(timeout=20)
+
+
+def test_stop_never_signals_a_program_that_is_not_the_daemon(short_dir):
+    env = start_env(short_dir)
+    sleeper = subprocess.Popen(["sleep", "300"])
+    try:
+        state = Path(env["XDG_STATE_HOME"]) / "key-broker"
+        state.mkdir(parents=True)
+        started = cli._ps(sleeper.pid, "lstart")
+        command = cli._ps(sleeper.pid, "command")
+        (state / "pid").write_text(f"{sleeper.pid}\n{started}\n{command}\n")
+        result = subprocess.run(STOP_ARGV, capture_output=True, env=env, timeout=60)
+        assert b"nothing was signalled" in result.stdout
+        assert sleeper.poll() is None
+    finally:
+        sleeper.kill()
+        sleeper.wait()
+
+
+def test_stop_with_no_pid_file_says_so(short_dir):
+    env = start_env(short_dir)
+    result = subprocess.run(STOP_ARGV, capture_output=True, env=env, timeout=60)
+    assert result.returncode == 0
+    assert result.stdout == b"no key broker is running\n"
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("/usr/bin/python3 -I -m keysteward.daemon", True),
+        ("/opt/py/bin/python3.14 -m keysteward.daemon --config x", True),
+        ("/usr/bin/python3 -c print('keysteward.daemon')", False),
+        ("/usr/bin/vim notes -m keysteward.daemon", False),
+        ("/usr/bin/python3 script.py -m keysteward.daemon", False),
+        ("", False),
+    ],
+)
+def test_the_daemon_is_recognised_by_shape_not_by_a_word(command, expected):
+    assert cli.runs_daemon(command) is expected
+
+
+def test_the_status_command_prints_the_hint_when_nothing_runs(short_dir):
+    env = start_env(short_dir)
+    result = subprocess.run(STATUS_ARGV, capture_output=True, env=env, timeout=60)
+    assert result.returncode == 2
+    assert re.search(rb"key-broker-start", result.stderr)

@@ -1,0 +1,30 @@
+# Control paths need a code owner's approval. The code owner approves and does
+# not author: changes to these paths come from a contributor or a fork.
+# Enable "Require review from Code Owners" in the branch protection for main.
+/src/keysteward/peer/               @mike-ildan
+/src/keysteward/runners/            @mike-ildan
+/src/keysteward/harden.py           @mike-ildan
+/src/keysteward/trust.py            @mike-ildan
+/src/keysteward/config.py           @mike-ildan
+/src/keysteward/server.py           @mike-ildan
+/src/keysteward/server_windows.py   @mike-ildan
+/src/keysteward/proxy_windows.py    @mike-ildan
+/src/keysteward/service_windows.py  @mike-ildan
+/src/keysteward/client_windows.py   @mike-ildan
+/src/keysteward/winapi.py           @mike-ildan
+/src/keysteward/winapi_ctypes.py    @mike-ildan
+/src/keysteward/winproc.py          @mike-ildan
+/src/keysteward/launcher_cmd.py     @mike-ildan
+/src/keysteward/cli.py              @mike-ildan
+/native/                            @mike-ildan
+/docs/op-signer-pin-evidence.json   @mike-ildan
+/.github/                           @mike-ildan
+/pyproject.toml                     @mike-ildan
+/MANIFEST.in                        @mike-ildan
+/tools/scrub.py                     @mike-ildan
+/tools/check_pin_evidence.py        @mike-ildan
+/tools/build_linux_wheel.py         @mike-ildan
+/tools/build_dist.py                @mike-ildan
+/SOURCE_DATE_EPOCH                  @mike-ildan
+/tools/check_dist_launchers.py      @mike-ildan
+/tools/add_launcher_to_sbom.py      @mike-ildan

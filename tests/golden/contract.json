@@ -1,0 +1,36 @@
+{
+  "request_line": "{\"v\": 1, \"service\": \"ALPHA_API_KEY\"}\n",
+  "answers": {
+    "ok": "{\"ok\": true, \"value\": \"sentinel-value-0xA1B2C3-ALPHA_API_KEY\"}\n",
+    "unknown-service": "{\"ok\": false, \"code\": \"unknown-service\"}\n",
+    "not-loaded": "{\"ok\": false, \"code\": \"not-loaded\"}\n",
+    "peer-refused": "{\"ok\": false, \"code\": \"peer-refused\"}\n",
+    "rate-limited": "{\"ok\": false, \"code\": \"rate-limited\"}\n",
+    "expired": "{\"ok\": false, \"code\": \"expired\"}\n",
+    "malformed": "{\"ok\": false, \"code\": \"malformed\"}\n"
+  },
+  "codes": ["unknown-service", "not-loaded", "peer-refused", "rate-limited", "expired", "malformed"],
+  "max_request_bytes": 512,
+  "start_hint": "key broker is not running; start it in a terminal with key-broker-start",
+  "client_lines": {
+    "no-broker": "key broker is not running; start it in a terminal with key-broker-start",
+    "not-loaded": "key broker holds no usable key (not-loaded); key broker is not running; start it in a terminal with key-broker-start",
+    "expired": "key broker holds no usable key (expired); key broker is not running; start it in a terminal with key-broker-start",
+    "unknown-service": "key broker refused the request (unknown-service)",
+    "peer-refused": "key broker refused the request (peer-refused)",
+    "rate-limited": "key broker refused the request (rate-limited)",
+    "malformed": "key broker refused the request (malformed)",
+    "unreadable": "key broker sent an unreadable answer",
+    "terminal": "refusing to print a key to a terminal",
+    "usage": "usage: key-broker-get <SERVICE>"
+  },
+  "client_exit_codes": {"ok": 0, "refused": 1, "terminal": 2, "usage": 2},
+  "paths": {
+    "socket": "{state}/key-broker/run/broker.sock",
+    "config": "{config}/key-broker/config.toml",
+    "status": "{state}/key-broker/status",
+    "pid": "{state}/key-broker/pid"
+  },
+  "environment": ["KEY_BROKER_SOCKET", "KEY_BROKER_CONFIG", "KEY_BROKER_STATUS", "KEY_BROKER_LOG"],
+  "status_exit_codes": {"fresh": 0, "stale": 1, "none": 2}
+}

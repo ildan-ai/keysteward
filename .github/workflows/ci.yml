@@ -1,0 +1,324 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint and type check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade 'pip==26.3'
+          pip install -c constraints-dev.txt -e '.[dev]'
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy
+
+  package-version-check:
+    name: Version consistency
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install package
+        run: pip install -e .
+      - name: Refuse a signer pin without two agreeing sources of evidence
+        run: python tools/check_pin_evidence.py
+      - name: Assert __version__, installed metadata and CHANGELOG agree
+        shell: bash
+        run: |
+          meta=$(python -c "from importlib.metadata import version; print(version('ildan-keysteward'))")
+          attr=$(python -c "import keysteward; print(keysteward.__version__)")
+          echo "metadata=$meta  __version__=$attr"
+          if [ "$meta" != "$attr" ]; then
+            echo "::error::keysteward.__version__ ($attr) != installed metadata ($meta)"
+            exit 1
+          fi
+          if ! grep -qE "^## \[$meta\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [$meta]' heading for the shipping version"
+            exit 1
+          fi
+          echo "OK: version $meta consistent"
+
+  scrub:
+    name: Scrub the tree
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Scrub tree and full history with the built-in rules
+        run: python tools/scrub.py --history src tests tools native docs governance .github README.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md CHANGELOG.md pyproject.toml
+
+  secrets-scan:
+    name: Secrets scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks (sha256-verified)
+        env:
+          GITLEAKS_VERSION: "8.21.2"
+          GITLEAKS_SHA256: "5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba"
+        run: |
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+      - name: Run gitleaks detect
+        run: gitleaks detect --source . --verbose --redact --exit-code 1
+
+  supply-chain:
+    name: Supply-chain audit (pip-audit on runtime deps)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Audit the shipped runtime dependency tree for known vulnerabilities
+        shell: bash
+        run: |
+          # Resolve the package's actual runtime deps in a clean env, then audit
+          # them with pip-audit (OSV/PyPI advisories). The local unpublished
+          # package is excluded (pip-audit cannot resolve it on PyPI). --strict
+          # fails on any finding OR any dependency that cannot be audited.
+          python -m venv /tmp/auditenv
+          /tmp/auditenv/bin/pip install --quiet --upgrade 'pip==26.3'
+          /tmp/auditenv/bin/pip install --quiet .
+          # The freeze runs on its own so a failure stops the step; grep may
+          # exit 1 (no line left, the empty case below) but any other status
+          # is an error and fails the step.
+          /tmp/auditenv/bin/pip freeze > /tmp/frozen.txt
+          grep -viE '^ildan-keysteward|^-e ' /tmp/frozen.txt > /tmp/runtime-reqs.txt || [ "$?" -eq 1 ]
+          echo "runtime deps audited:"; cat /tmp/runtime-reqs.txt
+          # The package declares no runtime dependencies today, so the list is
+          # empty and there is nothing to audit. The step still resolves the
+          # tree on every run, so the first dependency added is audited at once.
+          if [ ! -s /tmp/runtime-reqs.txt ]; then
+            echo "no runtime dependencies to audit"
+            exit 0
+          fi
+          pip install --quiet 'pip-audit==2.10.1'
+          pip-audit --strict -r /tmp/runtime-reqs.txt
+
+  workflow-schema:
+    name: Validate workflow schemas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install 'check-jsonschema==0.37.1'
+      - run: check-jsonschema --builtin-schema github-workflows .github/workflows/*.yml
+
+  pytest:
+    name: Pytest (${{ matrix.os }} / Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade 'pip==26.3'
+          pip install -c constraints-dev.txt -e '.[dev]'
+      # On windows-latest the Unix-only modules are ignored and the run header
+      # lists them; the Windows-layer tests and the real Win32 seam tests run.
+      - name: Run the tests, printing the skip list
+        run: pytest -q -rs
+
+  linux-launcher:
+    name: Linux launcher on the real kernel (Yama 2)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade 'pip==26.3'
+          pip install -c constraints-dev.txt -e '.[dev]'
+      - name: Install strace and set the kernel the launcher is measured on
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq strace
+          # The broker requires Yama level 2. The unprivileged-namespace policy is
+          # opened only so the namespace forgeries can be tried; it is not relied on.
+          sudo sysctl -w kernel.yama.ptrace_scope=2
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          cat /proc/sys/kernel/yama/ptrace_scope
+      - name: Run the launcher tests with every precondition required
+        env:
+          KS_LINUX_FULL: "1"
+          KS_SUDO: "1"
+        run: pytest -q -rs tests/test_launcher_native.py tests/test_launcher_walk.py tests/test_launcher_cli.py tests/test_launcher_build.py tests/test_layers.py
+      - name: Run the namespace forgeries with no refused name above the tests
+        # The runner's Python needs a loader path, so the run above always has a
+        # refused name in pytest's own environment and the walk stops there on
+        # `env`. A machine without one reaches the namespace check at the same
+        # process, so this step removes the variable for pytest alone.
+        env:
+          KS_LINUX_FULL: "1"
+          KS_SUDO: "1"
+        run: |
+          if env -u LD_LIBRARY_PATH env | grep -E '^(LD_|DYLD_|BASH_FUNC_|GLIBC_TUNABLES=)'; then
+            echo "a refused name is still set" >&2
+            exit 1
+          fi
+          env -u LD_LIBRARY_PATH pytest -q -rs tests/test_launcher_native.py -k a_private_namespace_view
+
+  linux-wheel-smoke:
+    name: Linux wheel in a fresh environment (Yama 2)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Build the launcher and the Linux wheel for this runner
+        run: |
+          python -m pip install --upgrade 'pip==26.3' 'build==1.2.2' 'wheel==0.45.1'
+          sh native/build.sh /tmp/ks-launch
+          python tools/build_linux_wheel.py --binary /tmp/ks-launch --arch x86_64 --out /tmp/wheels
+      - name: Install only the wheel in a fresh environment and take src away
+        run: |
+          python -m venv /tmp/fresh
+          /tmp/fresh/bin/python -m pip install --no-index --no-deps /tmp/wheels/*manylinux*.whl
+          /tmp/fresh/bin/python -m pip install 'pytest==9.2.0' 'pyyaml==6.0.4'
+          rm -rf src
+      - name: Run every script and check the refusals from the installed wheel
+        run: python tools/check_fresh_wheel.py --venv /tmp/fresh
+      - name: Set the kernel the launcher is measured on
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq strace
+          sudo sysctl -w kernel.yama.ptrace_scope=2
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run the launcher tests against the installed launcher
+        env:
+          KS_LINUX_FULL: "1"
+          KS_SUDO: "1"
+        run: |
+          installed=$(/tmp/fresh/bin/python -c "import importlib.util, pathlib; print(pathlib.Path(importlib.util.find_spec('keysteward').origin).parent / '_native' / 'ks-launch')")
+          test -x "$installed"
+          KS_PACKAGED_LAUNCHER="$installed" /tmp/fresh/bin/python -m pytest -q -rs tests/test_launcher_native.py tests/test_launcher_walk.py
+
+  linux-arm64-wheel-smoke:
+    name: Linux arm64 wheel in a fresh environment (Yama 2)
+    runs-on: ubuntu-24.04-arm
+    # A hosted arm64 runner, so the wheel the release builds for aarch64 is run here,
+    # not only built.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Build the launcher and the Linux wheel for this runner
+        run: |
+          python -m pip install --upgrade 'pip==26.3' 'build==1.2.2' 'wheel==0.45.1'
+          sh native/build.sh /tmp/ks-launch
+          python tools/build_linux_wheel.py --binary /tmp/ks-launch --arch aarch64 --out /tmp/wheels
+      - name: Install only the wheel in a fresh environment and take src away
+        run: |
+          python -m venv /tmp/fresh
+          /tmp/fresh/bin/python -m pip install --no-index --no-deps /tmp/wheels/*manylinux*.whl
+          /tmp/fresh/bin/python -m pip install 'pytest==9.2.0' 'pyyaml==6.0.4'
+          rm -rf src
+      - name: Run every script and check the refusals from the installed wheel
+        run: python tools/check_fresh_wheel.py --venv /tmp/fresh
+      - name: Set the kernel the launcher is measured on
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq strace
+          sudo sysctl -w kernel.yama.ptrace_scope=2
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run the launcher tests against the installed launcher
+        env:
+          KS_LINUX_FULL: "1"
+          KS_SUDO: "1"
+        run: |
+          installed=$(/tmp/fresh/bin/python -c "import importlib.util, pathlib; print(pathlib.Path(importlib.util.find_spec('keysteward').origin).parent / '_native' / 'ks-launch')")
+          test -x "$installed"
+          KS_PACKAGED_LAUNCHER="$installed" /tmp/fresh/bin/python -m pytest -q -rs tests/test_launcher_native.py tests/test_launcher_walk.py
+
+  wheel-smoke:
+    name: Built wheel (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Build, install in a fresh environment with src removed, run every script
+        shell: bash
+        run: |
+          python -m pip install --upgrade 'pip==26.3' 'build==1.2.2'
+          PIP_CONSTRAINT="$GITHUB_WORKSPACE/constraints-dev.txt" python tools/build_dist.py --outdir dist
+          scrubbed=$(mktemp -d)
+          python -m venv "$scrubbed/venv"
+          # A Windows virtual environment keeps its programs in Scripts, with .exe.
+          if [ -d "$scrubbed/venv/Scripts" ]; then
+            bindir="$scrubbed/venv/Scripts"; suffix=".exe"
+          else
+            bindir="$scrubbed/venv/bin"; suffix=""
+          fi
+          "$bindir/python" -m pip install --no-index --no-deps dist/*.whl
+          rm -rf src
+          # --help for every script, then the refusals as written; on Windows that
+          # includes refusing to hand out a key and refusing to install the service.
+          python tools/check_fresh_wheel.py --venv "$scrubbed/venv"
+      - name: Scrub the wheel and the sdist
+        shell: bash
+        run: python tools/scrub.py --wheel dist/*.whl --sdist dist/*.tar.gz
+      - name: Build again from a fresh clone and require the same SHA-256 for every file
+        if: runner.os == 'Linux'
+        shell: bash
+        # The pytest check builds without isolation. This one takes the isolated path
+        # the release uses, with the pinned setuptools, on a clone with new file times.
+        run: |
+          head=$(git rev-parse HEAD)
+          git clone -q --no-checkout "$PWD" "$RUNNER_TEMP/again"
+          git -C "$RUNNER_TEMP/again" checkout -q --detach "$head"
+          test "$(git -C "$RUNNER_TEMP/again" rev-parse HEAD)" = "$head"
+          sleep 2
+          (cd "$RUNNER_TEMP/again" && PIP_CONSTRAINT="$GITHUB_WORKSPACE/constraints-dev.txt" python tools/build_dist.py --outdir "$RUNNER_TEMP/dist-again")
+          (cd dist && sha256sum -- *) > "$RUNNER_TEMP/first.sha"
+          (cd "$RUNNER_TEMP/dist-again" && sha256sum -- *) > "$RUNNER_TEMP/second.sha"
+          cat "$RUNNER_TEMP/first.sha"
+          diff "$RUNNER_TEMP/first.sha" "$RUNNER_TEMP/second.sha"

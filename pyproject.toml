@@ -1,0 +1,69 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ildan-keysteward"
+version = "0.1.0"
+description = "keysteward: a local key broker that serves named secrets to sanctioned tools."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+authors = [{ name = "ILDAN" }]
+requires-python = ">=3.11"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+]
+# No runtime dependencies, on any operating system. Third-party code inside the
+# process that holds the keys is what the design refuses.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10", "build>=1.2", "setuptools>=68", "wheel", "pyyaml>=6"]
+
+[project.urls]
+Homepage = "https://github.com/ildan-ai/keysteward"
+Issues = "https://github.com/ildan-ai/keysteward/issues"
+
+[project.scripts]
+keysteward = "keysteward.cli:main"
+key-broker-get = "keysteward.client:console_main"
+key-broker-start = "keysteward.cli:start_main"
+key-broker-stop = "keysteward.cli:stop_main"
+key-broker-status = "keysteward.cli:status_main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+# The native files exist only in a Linux platform wheel's build tree; elsewhere
+# the pattern matches nothing and the wheel stays pure.
+keysteward = ["py.typed", "_native/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "mac_only: needs the macOS kernel interfaces",
+    "linux_only: needs Linux",
+    "windows_only: needs the Windows kernel interfaces (the hosted runner)",
+]
+
+[tool.ruff]
+line-length = 88
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src"]

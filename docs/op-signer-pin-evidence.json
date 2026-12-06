@@ -1,0 +1,31 @@
+{
+  "pins": [
+    {
+      "identity_eku": "1.3.6.1.4.1.311.97.661420558.769123285.207353056.500447802",
+      "root_key_sha256": "dedb13bcde2375995a1c37bd68a7c4a82af5cbb9c4df821b62d5733009028f07",
+      "subject": "CN=Agilebits, O=Agilebits, L=Toronto, S=Ontario, C=CA",
+      "root": "CN=Microsoft Identity Verification Root Certificate Authority 2020, O=Microsoft Corporation, C=US (thumbprint F40042E2E5F7E8EF8189FED15519AECE42C3BFA2)",
+      "read_with": "service pin-read on Windows 11 Pro 24H2 build 26100.8655 ARM64; each read returned signature valid: yes",
+      "sources": [
+        {
+          "kind": "installed-binary",
+          "where": "C:\\Program Files\\1Password CLI\\op.exe, 1Password CLI 2.43.0 (windows amd64), file SHA-256 90a3f6b0f668691bc5b9d7750fdf5e885cafff729e6a5409b8f5bb6ed27fc5db",
+          "identity_eku": "1.3.6.1.4.1.311.97.661420558.769123285.207353056.500447802",
+          "root_key_sha256": "dedb13bcde2375995a1c37bd68a7c4a82af5cbb9c4df821b62d5733009028f07",
+          "signer_key_sha256": "e60266d113331187b71f62eebbb62da9453fa54b69d9e16f277587065895e8b9",
+          "signer_issuer": "CN=Microsoft ID Verified CS EOC CA 04, O=Microsoft Corporation, C=US",
+          "signer_valid": "2026-11-29 to 2026-12-02"
+        },
+        {
+          "kind": "vendor-installer",
+          "where": "1PasswordSetup-latest.exe from the vendor's download page, version 8.11.16.35, file SHA-256 a870a93a28c3860b8aeac5dd1ea609991558eddc2a797c9ca910e7a179d237be",
+          "identity_eku": "1.3.6.1.4.1.311.97.661420558.769123285.207353056.500447802",
+          "root_key_sha256": "dedb13bcde2375995a1c37bd68a7c4a82af5cbb9c4df821b62d5733009028f07",
+          "signer_key_sha256": "a5647e6265104c1c1d063646df82be2549d988e7099a8f94d6ba677195398914",
+          "signer_issuer": "CN=Microsoft ID Verified CS EOC CA 02, O=Microsoft Corporation, C=US",
+          "signer_valid": "2025-10-26 to 2025-10-29 (timestamped signature)"
+        }
+      ]
+    }
+  ]
+}

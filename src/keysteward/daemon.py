@@ -1,0 +1,190 @@
+"""keysteward daemon: serves named secrets to sanctioned tools over a private socket.
+
+Started by `keysteward start`. It reads the configured items from the password
+manager with one `op inject` call (one approval prompt), holds them in process
+memory only, and answers one-line JSON requests on a Unix socket until the hour
+cap. Exit status: 0 clean stop, 2 refused to start or could not read the keys.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import signal
+import sys
+import threading
+import time
+from typing import Any, Dict, List, Optional
+
+from keysteward import config as cfg
+from keysteward.audit import beat_writer, make_elapsed
+from keysteward.backends.onepassword import read_keys
+from keysteward.backends.standin import load_stand_in
+from keysteward.errors import BrokerError
+from keysteward.harden import harden, refuse_weak_ptrace_scope
+from keysteward.peer import make_inspector, start_notes
+from keysteward.peer.base import PeerVerifier
+from keysteward.ratelimit import read_limiter
+from keysteward.rotating_log import RotatingLog, follow_stdio
+from keysteward.runners import make_op_checker
+from keysteward.server import Server, run_until_done
+from keysteward.table import KeyTable
+
+KEY_BROKER_READY_FD = "KEY_BROKER_READY_FD"
+
+
+def _send_ready_on_fd() -> None:
+    """Tell start the daemon runs its own code, so any interpreter re-exec is over.
+
+    Writes one byte to the pipe named by the variable and removes the variable,
+    so nothing the daemon starts inherits it.
+    """
+    raw = os.environ.pop(KEY_BROKER_READY_FD, "")
+    if not raw.isdecimal():
+        return
+    fd = int(raw)
+    try:
+        os.write(fd, b".")
+        os.close(fd)
+    except OSError:
+        pass
+
+
+_sink: Optional[RotatingLog] = None
+
+
+def _log(line: str) -> None:
+    if _sink is not None:
+        _sink(f"key-broker: {line}")
+    else:
+        print(f"key-broker: {line}", file=sys.stderr, flush=True)
+
+
+def _own_log() -> Optional[RotatingLog]:
+    """The rotating writer for the file `start` gave this process as stderr.
+
+    Only when stderr is that very file: a daemon run by hand, with stderr on a
+    terminal or a pipe, keeps writing there and nothing is rotated.
+    """
+    path = cfg.log_path()
+    try:
+        if not os.path.samestat(os.fstat(2), os.stat(path)):
+            return None
+    except OSError:
+        return None
+    return RotatingLog(path, on_reopen=follow_stdio)
+
+
+def main(argv: List[str]) -> int:
+    global _sink
+    _send_ready_on_fd()
+    _sink = _own_log()
+    parser = argparse.ArgumentParser(prog="keysteward-daemon", description=__doc__)
+    parser.add_argument("--config", help="config file; see the environment default")
+    args = parser.parse_args(argv)
+    elapsed = make_elapsed(time.time, lambda: time.clock_gettime(time.CLOCK_MONOTONIC))
+    table = KeyTable()
+    server: Optional[Server] = None
+    beat_file = cfg.status_path()
+    try:
+        cfg.refuse_in_agent_session(dict(os.environ))
+        config = cfg.load_config(cfg.config_path(args.config))
+        cfg.refuse_in_agent_session(dict(os.environ), config.agent_env_markers)
+        cfg.refuse_key_in_environment(dict(os.environ), config.services)
+        # An unmeasured host must not hold keys at all, so the rule is checked
+        # before any read.
+        if cfg.PLATFORM.startswith("linux") and "linux" not in cfg.MEASURED_PLATFORMS:
+            raise BrokerError(
+                "Linux is not served until the peer check has been measured on a real"
+                " Linux machine; nothing was read from the password manager"
+            )
+        harden()
+        inspector = make_inspector()
+        for note in start_notes(inspector):
+            _log(note)
+        # Through the factory only, so a value past its ceiling cannot serve.
+        limiter = read_limiter(
+            config.max_reads_per_hour, config.max_reads_per_service_per_minute
+        )
+        server = Server(
+            table,
+            PeerVerifier(
+                inspector,
+                config.sanctioned,
+                os.getuid(),
+                interpreters=config.interpreters,
+            ),
+            cfg.socket_path(config),
+            services=config.services,
+            log=_log,
+            elapsed=elapsed,
+            max_seconds=config.max_seconds,
+            limiter=limiter,
+        )
+        # The lock first, so a second start never asks for a second fingerprint.
+        server.acquire()
+        stand_in = os.environ.get("KEY_BROKER_STAND_IN_VALUE")
+        # Set but empty is a mistake, not "unset": it must fail, never read the backend.
+        if stand_in is not None:
+            load_stand_in(table, config.services, stand_in)
+            _log("serving STAND-IN values; nothing was read from 1Password")
+        else:
+            # The `op` child is what Yama protects, so a stand-in broker, which
+            # runs no `op`, needs no level. The check precedes any read.
+            if cfg.PLATFORM.startswith("linux"):
+                refuse_weak_ptrace_scope()
+            read_keys(config, table, make_op_checker(config.op))
+        server.bind()
+    except BrokerError as exc:
+        _log(str(exc))
+        table.wipe()
+        if server is not None:
+            server.stop()
+        return 2
+    stop = threading.Event()
+    for name in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(name, lambda *_: stop.set())
+
+    def budget() -> Dict[str, Any]:
+        """Counts only, for `status`; never a value."""
+        hour_used, minute_used = limiter.usage()
+        return {
+            "limits": {"hour": limiter.total, "service_minute": limiter.per_service},
+            "hour_used": hour_used,
+            "minute_used": minute_used,
+        }
+
+    heartbeat = beat_writer(
+        beat_file,
+        time.time,
+        table.names,
+        lambda: time.time() + config.max_seconds - elapsed(),
+        budget=budget,
+    )
+    hour_source, minute_source = config.read_limit_sources
+    _log(
+        f"limits reads_per_hour={limiter.total} "
+        f"reads_per_service_per_minute={limiter.per_service} "
+        f"source={hour_source},{minute_source}"
+    )
+    _log(f"serving {', '.join(table.names())}")
+    try:
+        run_until_done(
+            server,
+            elapsed=elapsed,
+            max_seconds=config.max_seconds,
+            wait=stop.wait,
+            heartbeat=heartbeat,
+        )
+    finally:
+        server.stop()
+        try:
+            os.unlink(beat_file)
+        except OSError:
+            pass
+        _log("stopped")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

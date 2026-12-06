@@ -1,0 +1,33 @@
+name: Bug report
+description: Behavior that does not match the documentation.
+title: "[bug] "
+labels:
+  - "type: bug"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This must not be a security vulnerability. Those go through the private channel in SECURITY.md.
+        Do not paste a real secret, a real vault name or a real account name.
+  - type: input
+    id: version
+    attributes:
+      label: keysteward version
+      description: The output of `keysteward --help` does not print it; use `pip show ildan-keysteward`.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true

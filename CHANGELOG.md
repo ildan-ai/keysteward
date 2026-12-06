@@ -1,0 +1,62 @@
+# Changelog
+
+All notable changes are recorded here. The format follows Keep a Changelog and the project follows Semantic Versioning.
+
+## [0.1.0]
+
+The first release. macOS and Linux serve. Windows ships and does not serve: `service install` refuses and says why, so no service is created. A later release will serve once the Windows measurements in `docs/windows-measurements.md` have been recorded on a real machine. The release date is added when the tag is made.
+
+### Changed
+
+- On Windows `keysteward.client.request` and the `start`, `stop`, `status` and `request` commands refuse before they open the pipe, because nothing serves the pipe in this release. The threat model no longer says a driven program "cannot read the key": the reflection scan refuses a response that carries the key in a listed complete form, and a split, prefix or an encoded form the scan does not list is not caught.
+
+### Added
+
+- The `keysteward` command with `start`, `stop`, `status` and `get`, and the four stable names `key-broker-start`, `key-broker-stop`, `key-broker-status` and `key-broker-get` with the same output and exit codes as before.
+- Sanctioned program names read from the config, one to sixteen entries, each matched with `fullmatch` against `[a-z0-9][a-z0-9_-]{0,31}`.
+- An optional `agent_env_markers` config field that adds environment variable names to the start-time refusal list. It can add and never remove.
+- `start` prints the listed programs and their paths before it asks for the approval.
+- On macOS a listed Python tool counts only when its interpreter runs isolated (`-I`, or `-E -s -P` together) and is trusted: an exact path in the new optional `interpreters` config key (default none; owner and modes checked like other trusted files), or an install under the system folders. Both the kernel's file and the path the interpreter was started as (`__PYVENV_LAUNCHER__`) are held to that rule, and a venv is accepted only when listed. On macOS, a listed tool run by another interpreter (bash, sh, zsh, dash, node, ruby, perl) counts only when that interpreter's file is in the same folders, owned by you or root and writable by no one else, and a zsh tool must be started with `-f`. This closes the user-site `.pth` and script-folder shadowing residuals and a PATH-swapped interpreter. `-P` joins the harmless flags. The Linux launcher already starts every tool under `-I`; its behavior is unchanged and now covered by a test.
+- `start` prints the socket, log and status paths it will use before the approval, each with its source: the config, the default, or the name of the environment variable that set it.
+- A backend interface; the 1Password backend is the first implementation. The serving modules import no backend.
+- A scrub tool, `tools/scrub.py`, for the tree, the wheel, the sdist and the full git history.
+- Linux serves. Test 16 and the `op` child attempt were measured on a real Ubuntu 24.04 machine at Yama `ptrace_scope` 2; `docs/linux-measurement-record.md` records it. Linux needs Yama `ptrace_scope` 2 and an `op` that is root-owned under root-owned folders; a machine that does not match is refused with its reason.
+- Two optional config keys raise the key-read limits: `max_reads_per_hour` (default 600, up to 1200) and `max_reads_per_service_per_minute` (default 12, up to 30). The ceilings are constants in the code. A value above a ceiling, below 1 or not a whole number refuses the start and names the key and the bound; nothing is clamped. Both keys are refused on Windows, where `[limits]` only lowers. A change takes effect at the next start.
+- `start` prints the limits in force before the approval, the daemon logs them once, and `status` adds a `budget:` line with the reads used in the last hour and per service in the last minute.
+- The audit line of a `rate-limited` read ends with `limit=hour` or `limit=service-minute`. Every other line and the answer on the wire are unchanged.
+- The log rotates by size, and no line is dropped. On macOS and Linux the daemon renames the active log to `key-broker.log.NNNNNN` when the next line would pass 10 MiB and opens a new file with the same mode; on Windows the service does the same to `audit.log`. The broker never deletes a rotated file. `status` prints the rotated file count and total bytes once the log has rotated, and warns past 1 GiB; removing old files is the operator's act. A daemon whose stderr is not the log file (run by hand) is not rotated.
+- The Windows layer, which does not serve in this release. A service under its own account takes a named pipe, checks each client by impersonation and holds the keys. No operation returns a key on Windows: a client sends a request through `keysteward.client.request` and the service calls the configured upstream with the credential added. In this release `service install` refuses, so the service is never created.
+- A `windows-latest` job in CI, and the Win32 seam tests that run only there.
+
+### Changed
+
+- The release files are byte-reproducible. A `SOURCE_DATE_EPOCH` file holds the one fixed time; `tools/build_dist.py` builds the pure wheel and the source distribution with it and rewrites each with sorted members, no owner and fixed modes, and `tools/build_linux_wheel.py` does the same to the Linux wheels. The release and CI wheel builds use it. A test builds twice in fresh directories and compares the SHA-256 of every file.
+- Start, stop and status are Python and run on every supported operating system. A stop signals only a process whose command line and start time match what `start` recorded.
+- A config file that exists but cannot be opened, read or parsed is a refusal for the client as well as the daemon. The client no longer falls back to the default socket in that case. A nested, oversized, non-UTF-8 or non-TOML file each gets one line naming the reason and never a traceback.
+- A config file larger than 65536 bytes is refused.
+- Every console script answers `--help` and `-h` with a usage line and exit status 0. The scripts they replace ignored their arguments, so `--help` is the one new meaning of an argument.
+- The package imports on Windows. `fcntl` and `resource` are loaded where they are used, with no change on macOS or Linux.
+- `keysteward get` on Windows exits 1 with one line that names the proxy.
+
+### Fixed
+
+- macOS: a process started with an empty first argument no longer shifts the arguments the peer check reads. The parser dropped the empty argument, so a hostile script that put a listed program's path in the second slot was judged to be that program. The parser now cuts the kernel's path padding at its known length and keeps every argument in place, and a buffer with fewer arguments than its count says is refused. The macOS inspector also checks, once at start, that its own process parses back to the arguments it was started with, and refuses every peer if it does not.
+- The peer check refuses a Python cache redirection in a sanctioned tool's environment. `PYTHONPYCACHEPREFIX` let a same-user process run forged bytecode for any module the genuine script imports, with the real argv and path. Python is now checked by allow-list: a variable whose name starts with `PYTHON` is refused unless it is `PYTHONUNBUFFERED` or `PYTHONDONTWRITEBYTECODE`. The refused list also gains `PERLLIB`, `PERL5DB`, `PERL5DB_THREADED`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `ENV`, `FPATH`, `ZDOTDIR`, `GEM_PATH`, `GEM_HOME`, `GEM_SPEC_CACHE`, `RUBYGEMS_GEMDEPS`, `BUNDLE_GEMFILE`, `BUNDLE_PATH`, `NODE_COMPILE_CACHE` and the `BASH_FUNC_` prefix. A `PATH` that points at attacker commands is not closed by a name list and stays a known limit.
+- `keysteward service install` refuses on Windows while Windows is not a measured platform, with a message that says so, before it reads the config, creates the service or starts it. Before, it installed a service that then refused every request.
+
+- The backend program no longer inherits the daemon's environment. On macOS, Linux and Windows it is started with a short list of variables it needs (the home and config folders, the user name, the temporary folder, the locale, and on Windows the system folders) and a fixed search path. Before, a loader variable such as `LD_PRELOAD`, an `OP_*` setting, a proxy or a certificate path in the shell that ran `start` was passed on to it.
+- The status file's temporary file is created exclusively and never through a link. Before, a link planted at that name made each beat overwrite the file it pointed to.
+- On macOS and Linux the log files are created owner-only (mode 0600) whatever the umask, including the file `start` opens for the daemon's output and each file a rotation opens. Before, a common umask left them readable by every account. A log that already exists loses any access for others when it is opened and keeps the rest of its mode. A rotation still never widens a mode.
+- `start` no longer hands the daemon any `LD_*` or `DYLD_*` variable, nor `GCONV_PATH`, `LOCPATH` or `NLSPATH`, from the shell, so a loader variable cannot load code into the process that holds the keys.
+
+### Linux caller identity
+
+- Linux matches a Python tool only through a native launcher, `ks-launch`, that the tool's first line names. The launcher holds the resolved script open, runs it under `python -I` and waits. The broker reads the launcher's executable, held file, working directory and namespaces from the kernel and never believes an interpreter's argument vector, so a process that rewrites its own command line no longer passes as a listed script.
+- Linux never matches a process in another user or mount namespace than the broker, and counts a listed native executable only when the launcher started it (`ks-launch /path/to/program`): the launcher holds the file and runs it as itself, the broker requires the process below the launcher to be that file, and a native program matched directly is refused with `why=native-direct`.
+- `keysteward launcher install` and `keysteward launcher check` set up and test the launcher. `start` prints the launcher's path and SHA-256 and whether each listed tool's first line names it. A refused request on Linux carries `why=` with a reason from a closed list in its log line.
+- Linux platform wheels carry the launcher; the pure wheel does not, and serves nobody on Linux.
+- A Python tool run as `python /path/tool` is refused on Linux. Tools in bash, node and other interpreters are not served on Linux.
+
+### Known issues
+
+- Linux: the launcher's memory rests on Yama `ptrace_scope` 2. See the threat model, R-L1 to R-L4.

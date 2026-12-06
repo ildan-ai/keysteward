@@ -1,0 +1,486 @@
+name: Release to PyPI
+
+on:
+  push:
+    tags:
+      # Release tags only. Publishing is gated by six in-repo controls: this
+      # tag filter; the `test` job on macOS, Linux and Windows against the
+      # exact tag commit (ci.yml never sees a tag ref); the `pin-evidence`
+      # job; the version check that refuses a tag that does not match the
+      # package version; the `pypi` environment on the publish job, which
+      # must be set to require a reviewer so a tag push alone cannot publish;
+      # and trusted publishing, which means no long-lived token is stored.
+      # The Linux wheels carry a native launcher, so three more controls apply:
+      # two independent builds per architecture must agree byte for byte
+      # (`launcher-verify`), the file inside each wheel must be that build
+      # (`assemble`, and again on the uploaded artifact in `verify-dist`), and the
+      # scrub reads the wheel's binary member. After the publish, `verify-registry`
+      # fails the run when the registry serves other bytes than the run built.
+      # Every wheel and the sdist are byte-reproducible (tools/build_dist.py), so the
+      # SHA-256 of a released file is one anyone can rebuild and check.
+      - 'v[0-9]*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Test gate
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        # The Windows leg runs the same full suite as ci.yml, including
+        # tests/test_win_hosted.py; on the other platforms the suite skips
+        # the Windows-only tests by its own collection rules.
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade 'pip==26.3'
+          pip install -c constraints-dev.txt -e '.[dev]'
+      - name: Run the tests
+        run: pytest -q -rs
+      - name: Assert __version__, installed metadata and CHANGELOG agree
+        shell: bash
+        run: |
+          meta=$(python -c "from importlib.metadata import version; print(version('ildan-keysteward'))")
+          attr=$(python -c "import keysteward; print(keysteward.__version__)")
+          echo "metadata=$meta  __version__=$attr"
+          if [ "$meta" != "$attr" ]; then
+            echo "::error::keysteward.__version__ ($attr) != installed metadata ($meta)"
+            exit 1
+          fi
+          if ! grep -qE "^## \[$meta\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [$meta]' heading for the shipping version"
+            exit 1
+          fi
+
+  pin-evidence:
+    name: Signer pin evidence
+    runs-on: ubuntu-latest
+    # The Windows layer ships in the wheel but does not serve in this release,
+    # and its backend check depends on the pinned signer
+    # identity. This job refuses a tag when no signer pin is recorded or a pin
+    # has fewer than two agreeing sources of evidence. It does not check that
+    # the Windows measurements passed.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install package
+        run: pip install -e .
+      - name: Refuse a release with no signer pin or a pin without two agreeing sources
+        run: python tools/check_pin_evidence.py --require-pin
+
+  launcher-build:
+    name: Launcher ${{ matrix.arch }} build ${{ matrix.replica }}
+    needs: [test, pin-evidence]
+    # Two independent builds of each architecture, on separate runners, from the same
+    # image pinned by digest. launcher-verify fails unless they agree byte for byte.
+    # That shows the build is deterministic for this toolchain; it does not show that
+    # a stranger on another toolchain reproduces it, and the README says so.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [x86_64, aarch64]
+        replica: [a, b]
+    env:
+      BUILD_IMAGE: gcc@sha256:1d71f0f3450214bef38fe09e6f610fb6cca90cf97b43f4ce845bfc32a4168818
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Register the emulator for the arm64 build
+        if: matrix.arch == 'aarch64'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user-static
+      - name: Build the static launcher in the pinned image
+        run: |
+          platform=linux/amd64
+          if [ "$ARCH" = aarch64 ]; then platform=linux/arm64; fi
+          mkdir out
+          docker run --rm --platform "$platform" \
+            -v "$PWD/native:/n:ro" -v "$PWD/out:/out" \
+            "$BUILD_IMAGE" sh /n/build.sh /out/ks-launch
+          sha256sum out/ks-launch
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: launcher-${{ matrix.arch }}-${{ matrix.replica }}
+          path: out/ks-launch
+          if-no-files-found: error
+
+  launcher-verify:
+    name: Launcher ${{ matrix.arch }} builds agree
+    needs: launcher-build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [x86_64, aarch64]
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: launcher-${{ matrix.arch }}-a
+          path: a
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: launcher-${{ matrix.arch }}-b
+          path: b
+      - name: Refuse a launcher the two builds do not agree on, or that is not static
+        shell: bash
+        run: |
+          sum_a=$(sha256sum a/ks-launch | cut -d' ' -f1)
+          sum_b=$(sha256sum b/ks-launch | cut -d' ' -f1)
+          echo "a=$sum_a"; echo "b=$sum_b"
+          if [ "$sum_a" != "$sum_b" ]; then
+            echo "::error::the two builds of the $ARCH launcher differ"
+            exit 1
+          fi
+          case "$ARCH" in
+            x86_64) machine="Advanced Micro Devices X86-64" ;;
+            aarch64) machine="AArch64" ;;
+          esac
+          readelf -h a/ks-launch | grep -q "Machine:.*$machine"
+          if readelf -lW a/ks-launch | grep -q INTERP; then
+            echo "::error::the launcher asks for a loader"; exit 1
+          fi
+          if readelf -dW a/ks-launch 2>/dev/null | grep -q NEEDED; then
+            echo "::error::the launcher needs a shared library"; exit 1
+          fi
+          mkdir verified
+          cp a/ks-launch verified/ks-launch
+          echo "$sum_a  ks-launch" > "verified/ks-launch-$ARCH.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: launcher-${{ matrix.arch }}
+          path: verified/
+          if-no-files-found: error
+
+  build:
+    name: Build sdist and pure wheel
+    needs: [test, pin-evidence]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install build backend
+        run: pip install 'build==1.2.2'
+      - name: Verify the package version matches the tag
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
+          echo "tag=${tag}  pkg=${pkg}"
+          if [ "${tag}" != "${pkg}" ]; then
+            echo "ERROR: tag '${tag}' does not match pyproject version '${pkg}'"
+            exit 1
+          fi
+      - name: Build distributions
+        # SOURCE_DATE_EPOCH and the file times come from tools/build_dist.py; the
+        # constraints pin the setuptools the isolated build installs, which the
+        # bytes depend on.
+        env:
+          PIP_CONSTRAINT: ${{ github.workspace }}/constraints-dev.txt
+        run: python tools/build_dist.py --outdir dist
+      - name: Scrub the wheel and the sdist
+        run: python tools/scrub.py --wheel dist/*.whl --sdist dist/*.tar.gz
+      - name: Build again from a fresh clone and require the same SHA-256 for every file
+        shell: bash
+        # The pytest check builds without isolation. This one takes the isolated path
+        # the release uses, with the pinned setuptools, on a clone with new file times.
+        run: |
+          head=$(git rev-parse HEAD)
+          git clone -q --no-checkout "$PWD" "$RUNNER_TEMP/again"
+          git -C "$RUNNER_TEMP/again" checkout -q --detach "$head"
+          test "$(git -C "$RUNNER_TEMP/again" rev-parse HEAD)" = "$head"
+          sleep 2
+          (cd "$RUNNER_TEMP/again" && PIP_CONSTRAINT="$GITHUB_WORKSPACE/constraints-dev.txt" python tools/build_dist.py --outdir "$RUNNER_TEMP/dist-again")
+          (cd dist && sha256sum -- *) > "$RUNNER_TEMP/first.sha"
+          (cd "$RUNNER_TEMP/dist-again" && sha256sum -- *) > "$RUNNER_TEMP/second.sha"
+          cat "$RUNNER_TEMP/first.sha"
+          diff "$RUNNER_TEMP/first.sha" "$RUNNER_TEMP/second.sha"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist-pure
+          path: dist/
+          if-no-files-found: error
+
+  linux-wheels:
+    name: Linux wheel ${{ matrix.arch }}
+    needs: [launcher-verify, build]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [x86_64, aarch64]
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: pip install 'build==1.2.2' 'wheel==0.45.1'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: launcher-${{ matrix.arch }}
+          path: launcher
+      - name: Build the platform wheel around the verified launcher
+        env:
+          PIP_CONSTRAINT: ${{ github.workspace }}/constraints-dev.txt
+        run: python tools/build_linux_wheel.py --binary launcher/ks-launch --arch "$ARCH" --out dist-linux
+      - name: Scrub the wheel, binary member included
+        run: python tools/scrub.py --wheel dist-linux/*.whl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist-linux-${{ matrix.arch }}
+          path: dist-linux/
+          if-no-files-found: error
+
+  assemble:
+    name: Assemble dist, SBOM and launcher digests
+    needs: [build, linux-wheels, launcher-verify]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: dist-*
+          path: parts
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: launcher-*
+          path: launchers
+      - name: Put every file in one dist folder and check what each holds
+        shell: bash
+        run: |
+          mkdir dist
+          cp parts/* dist/
+          ls -l dist
+          python tools/check_dist_launchers.py dist launchers
+      - name: Generate a CycloneDX SBOM from the pure wheel and name the launchers in it
+        shell: bash
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          mkdir -p sbom
+          python -m venv /tmp/sbomenv
+          /tmp/sbomenv/bin/pip install --quiet --upgrade 'pip==26.3'
+          /tmp/sbomenv/bin/pip install --quiet dist/*-py3-none-any.whl
+          pip install --quiet 'cyclonedx-bom==7.3.0'
+          cyclonedx-py environment /tmp/sbomenv --of JSON -o "sbom/ildan-keysteward-${ver}.cdx.json" --validate
+          python tools/add_launcher_to_sbom.py "sbom/ildan-keysteward-${ver}.cdx.json" dist/*manylinux*.whl
+      - name: Collect the launcher digests the release attaches
+        shell: bash
+        run: |
+          mkdir digests
+          cp launchers/launcher-x86_64/ks-launch-x86_64.sha256 launchers/launcher-aarch64/ks-launch-aarch64.sha256 digests/
+          ls digests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: sbom
+          path: sbom/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: launcher-digests
+          path: digests/
+          if-no-files-found: error
+
+  verify-dist:
+    name: The uploaded dist holds the verified launcher
+    needs: assemble
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: launcher-*
+          path: launchers
+      - name: Compare the launcher in each uploaded wheel with the verified build
+        run: python tools/check_dist_launchers.py dist launchers
+
+  fresh-wheels:
+    name: Fresh install of ${{ matrix.label }} on ${{ matrix.os }}
+    needs: verify-dist
+    runs-on: ${{ matrix.os }}
+    # Every wheel this run assembled, installed alone into a fresh environment on
+    # the operating system and architecture it is for, with the source tree removed.
+    # Each script must answer --help and the refusals must hold as written; on
+    # Windows that includes refusing to hand out a key and to install the service.
+    # The publish job needs this one, so a wheel that fails here is never uploaded.
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - {label: pure wheel, os: ubuntu-latest, glob: '*-py3-none-any.whl'}
+          - {label: pure wheel, os: macos-latest, glob: '*-py3-none-any.whl'}
+          - {label: pure wheel, os: windows-latest, glob: '*-py3-none-any.whl'}
+          - {label: Linux x86_64 wheel, os: ubuntu-latest, glob: '*manylinux*x86_64.whl'}
+          - {label: Linux aarch64 wheel, os: ubuntu-24.04-arm, glob: '*manylinux*aarch64.whl'}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Install the one wheel in a fresh environment and take src away
+        shell: bash
+        env:
+          WHEEL_GLOB: ${{ matrix.glob }}
+        run: |
+          python -m pip install --upgrade 'pip==26.3'
+          # The matrix names the three wheels the release assembles. A fourth one in
+          # dist would otherwise be published without ever being installed here.
+          every=(dist/*.whl)
+          if [ "${#every[@]}" -ne 3 ]; then
+            echo "::error::dist holds ${#every[@]} wheels, the matrix covers 3"; ls dist; exit 1
+          fi
+          wheels=(dist/$WHEEL_GLOB)
+          if [ "${#wheels[@]}" -ne 1 ] || [ ! -f "${wheels[0]}" ]; then
+            echo "::error::expected exactly one wheel matching $WHEEL_GLOB in dist"; ls dist; exit 1
+          fi
+          python -m venv "$RUNNER_TEMP/fresh"
+          if [ -d "$RUNNER_TEMP/fresh/Scripts" ]; then py="$RUNNER_TEMP/fresh/Scripts/python.exe"; else py="$RUNNER_TEMP/fresh/bin/python"; fi
+          "$py" -m pip install --no-index --no-deps "${wheels[0]}"
+          rm -rf src
+      - name: Run every script and check the refusals from the installed wheel
+        shell: bash
+        run: python tools/check_fresh_wheel.py --venv "$RUNNER_TEMP/fresh"
+
+  precheck-registry:
+    name: The registry holds no other bytes for this version
+    needs: verify-dist
+    runs-on: ubuntu-latest
+    # Runs before the operator approves the publish. A file the registry already
+    # holds for this version must be the same bytes as this run's, and it may hold
+    # no file this run lacks; otherwise the publish would add files to a version
+    # that is already registered with other ones. A version the registry does not
+    # know passes. It holds no publish permission and no environment.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Refuse a version the registry already holds with other bytes
+        shell: bash
+        run: |
+          python tools/check_registry_wheels.py --before-publish --attempts 3 \
+            --dist dist --project ildan-keysteward --version "${GITHUB_REF_NAME#v}"
+
+  publish:
+    name: Publish to PyPI
+    needs: [verify-dist, precheck-registry, fresh-wheels]
+    runs-on: ubuntu-latest
+    # Trusted publishing: PyPI matches the OIDC token GitHub issues against the
+    # publisher configured on the PyPI project (this repository, release.yml,
+    # environment pypi). No API token is stored in repository secrets.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/ildan-keysteward/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          skip-existing: true
+          # The registry's attestations cover each wheel file, the launcher included.
+          # Whether this action version makes them for a trusted publisher is read
+          # from the registry after the first upload and recorded in the release notes.
+          attestations: true
+
+  verify-registry:
+    name: The registry serves the files this run built
+    needs: publish
+    runs-on: ubuntu-latest
+    # skip-existing leaves an older file of the same name in place on a retried run.
+    # This compares the SHA-256 the registry reports for this version with the files
+    # of the dist this run verified, by exact file name, and waits out the registry's
+    # lag. A mismatch fails the run: the version must be bumped. It holds no publish
+    # permission and no environment.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Refuse a release the registry serves with other bytes than this run built
+        shell: bash
+        run: |
+          python tools/check_registry_wheels.py \
+            --dist dist --project ildan-keysteward --version "${GITHUB_REF_NAME#v}"
+
+  github-release:
+    name: GitHub Release (dist, SBOM and launcher digests)
+    needs: [assemble, publish, verify-registry]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: sbom
+          path: sbom/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: launcher-digests
+          path: digests/
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/* sbom/* digests/* \
+            --repo "$REPO" \
+            --title "$TAG" \
+            --notes "keysteward $TAG. See CHANGELOG.md for the release notes. A CycloneDX SBOM names the native launcher of each Linux wheel with its SHA-256, and the launcher digests are attached beside the wheels. The two launcher builds per architecture agreed byte for byte on the same pinned toolchain; that shows the build is deterministic, not that another toolchain gives the same bytes."

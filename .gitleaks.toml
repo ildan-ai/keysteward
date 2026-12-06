@@ -1,0 +1,14 @@
+# The default rules, plus one exception: the signer pin evidence records SHA-256
+# digests of certificate public keys. They are hashes of public data, not secrets,
+# but the generic API key rule matches any long value under a name with "key" in it.
+# Only those exact field names with a 64-character lowercase hex value are allowed.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "SHA-256 digests of public keys in the signer pin evidence"
+regexTarget = "line"
+regexes = [
+  '''^\s*"(root|signer)_key_sha256": "[0-9a-f]{64}",?\s*$''',
+]

@@ -1,0 +1,592 @@
+"""Closed-schema TOML config, path defaults and the start-time refusals."""
+
+from __future__ import annotations
+
+import ntpath
+import os
+import re
+import shutil
+import sys
+import tomllib
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Tuple
+
+from keysteward.errors import BrokerError
+from keysteward.ratelimit import (
+    HOUR_CEILING,
+    HOUR_KEY,
+    PER_SERVICE_PER_MINUTE,
+    SERVICE_MINUTE_CEILING,
+    SERVICE_MINUTE_KEY,
+    TOTAL_PER_HOUR,
+    checked_limit,
+)
+from keysteward.trust import check_trusted_path, check_trusted_path_windows
+from keysteward.winapi import (
+    PIPE_NAME,
+    PIPE_PREFIX,
+    WINDOWS_SERVICE,
+    Win32,
+    real_win32,
+)
+
+SERVICE_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+MAX_SERVICES = 16
+# The 1Password account as `op --account` takes it: a shorthand, a sign-in
+# address, an email or an id. It never starts with a dash, so op cannot read it
+# as a flag.
+ACCOUNT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,127}")
+CONFIG_KEYS = frozenset(
+    {
+        "services",
+        "vault",
+        "account",
+        "sanctioned",
+        "socket",
+        "max_hours",
+        "agent_env_markers",
+        "interpreters",
+        "user_sid",
+        "proxy",
+        "limits",
+        HOUR_KEY,
+        SERVICE_MINUTE_KEY,
+    }
+)
+# Fields that mean something only to the Windows service; elsewhere they are refused.
+WINDOWS_ONLY_KEYS = ("user_sid", "proxy", "limits")
+# The Windows service returns no key, so these limit nothing there; its own
+# [limits] table bounds the proxy.
+READ_LIMIT_KEYS = (HOUR_KEY, SERVICE_MINUTE_KEY)
+# A sanctioned tool's name reaches the audit line, so it is matched with
+# fullmatch: Python's `$` would let a trailing newline through.
+SANCTIONED_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+MAX_SANCTIONED = 16
+# Exact Python interpreters a sanctioned Python tool may run under, beyond the
+# system folders the broker pins by default. A venv or a home-folder build goes here.
+MAX_INTERPRETERS = 8
+MAX_PATH_LENGTH = 1024
+AGENT_MARKER_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+# Environment variables that mark an agent session. The config can add to the
+# list and never remove from it.
+BUILTIN_AGENT_MARKERS = ("CLAUDECODE", "OPENCODE")
+DEFAULT_VAULT = "Private"
+VAULT_NAME = re.compile(r"[A-Za-z0-9._-]{1,128}")
+MAX_RUN_HOURS = 14
+# A config is a few lines; a file past this is not one.
+MAX_CONFIG_BYTES = 65536
+
+# The platform this broker runs on. Tests replace it to run a layer on any host.
+PLATFORM = sys.platform
+# An OS serves keys only after the peer check and the child-process attempt have
+# been measured on a real machine of that OS. Linux was added by the change that
+# records that measurement, docs/linux-measurement-record.md.
+MEASURED_PLATFORMS = frozenset({"darwin", "linux"})
+
+
+@dataclass(frozen=True)
+class ProxyService:
+    """One upstream the Windows service may call for a client."""
+
+    host: str
+    port: int
+    header: str
+    value_format: str
+    pass_headers: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ProxyLimits:
+    """The proxy's bounds. A config may lower each and never raise it."""
+
+    request_bytes: int = 16 * 1024 * 1024
+    response_bytes: int = 128 * 1024 * 1024
+    connect_seconds: float = 10.0
+    idle_seconds: float = 120.0
+    total_seconds: float = 15 * 60.0
+    connections: int = 8
+    per_tool_connections: int = 4
+    per_service_per_minute: int = 60
+    per_hour: int = 1200
+
+
+DEFAULT_LIMITS = ProxyLimits()
+SID_PATTERN = re.compile(r"S-1-[0-9]{1,2}(-[0-9]{1,10}){1,15}")
+HOST_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+HEADER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,63}")
+VALUE_FORMAT_REST = re.compile(r"[A-Za-z0-9 _.:-]*")
+PIPE_LEAF = re.compile(r"[A-Za-z0-9._-]{1,64}")
+# Names the service sets itself or that would change how a request is framed.
+FRAMING_HEADERS = frozenset(
+    {
+        "host",
+        "connection",
+        "content-length",
+        "transfer-encoding",
+        "upgrade",
+        "te",
+        "cookie",
+        "keep-alive",
+        "trailer",
+        "accept-encoding",
+    }
+)
+# The client may send these itself, so the credential cannot ride in them.
+CLIENT_HEADERS = ("content-type", "accept")
+MAX_PASS_HEADERS = 16
+PROXY_KEYS = frozenset({"host", "port", "header", "value_format", "pass_headers"})
+LIMIT_KEYS = frozenset(ProxyLimits.__dataclass_fields__)
+
+
+@dataclass(frozen=True)
+class Config:
+    services: Tuple[str, ...]
+    sanctioned: Dict[str, str]
+    vault: str
+    account: Optional[str]
+    op: str
+    max_seconds: float
+    socket_override: Optional[str]
+    agent_env_markers: Tuple[str, ...] = ()
+    # macOS only: exact interpreter paths a Python-run sanctioned tool may use.
+    interpreters: Tuple[str, ...] = ()
+    user_sid: Optional[str] = None
+    proxies: Dict[str, ProxyService] = field(default_factory=dict)
+    limits: ProxyLimits = DEFAULT_LIMITS
+    max_reads_per_hour: int = TOTAL_PER_HOUR
+    max_reads_per_service_per_minute: int = PER_SERVICE_PER_MINUTE
+    # Where each read limit came from: "config" for a key the file sets.
+    read_limit_sources: Tuple[str, str] = ("default", "default")
+
+
+def _program_data() -> str:
+    return os.environ.get("ProgramData") or "C:\\ProgramData"
+
+
+def install_dir() -> str:
+    """The folder the Windows install owns: the config, and the state beneath it."""
+    return ntpath.join(_program_data(), WINDOWS_SERVICE)
+
+
+def config_path(argument: Optional[str]) -> str:
+    if argument:
+        return argument
+    from_env = os.environ.get("KEY_BROKER_CONFIG")
+    if from_env:
+        return from_env
+    if PLATFORM == "win32":
+        return ntpath.join(install_dir(), "config.toml")
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "key-broker", "config.toml")
+
+
+def state_dir() -> str:
+    if PLATFORM == "win32":
+        # Apart from the config folder: the service writes here and so cannot be
+        # allowed into the folder that holds what it trusts.
+        return ntpath.join(install_dir(), "state")
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return os.path.join(base, "key-broker")
+
+
+def status_path() -> str:
+    default = (ntpath if PLATFORM == "win32" else os.path).join(state_dir(), "status")
+    return os.environ.get("KEY_BROKER_STATUS") or default
+
+
+def log_path() -> str:
+    """The daemon log on macOS and Linux: `start` opens it and the daemon rotates it."""
+    default = (
+        os.path.expanduser("~/Library/Logs/key-broker.log")
+        if sys.platform == "darwin"
+        else os.path.join(state_dir(), "key-broker.log")
+    )
+    return os.environ.get("KEY_BROKER_LOG") or default
+
+
+def audit_path() -> str:
+    """Where the Windows service writes its audit lines."""
+    return ntpath.join(state_dir(), "audit.log")
+
+
+def default_socket_path() -> str:
+    if PLATFORM == "win32":
+        return PIPE_NAME
+    return os.path.join(state_dir(), "run", "broker.sock")
+
+
+def socket_path(config: Config) -> str:
+    """The environment first, then the config, then the default: the client's order."""
+    chosen = (
+        os.environ.get("KEY_BROKER_SOCKET")
+        or config.socket_override
+        or default_socket_path()
+    )
+    if PLATFORM == "win32":
+        pipe_name(chosen, "KEY_BROKER_SOCKET")
+    return chosen
+
+
+def pipe_name(value: str, what: str) -> str:
+    """A pipe name inside the pipe folder and nowhere else."""
+    leaf = value[len(PIPE_PREFIX) :]
+    if not value.startswith(PIPE_PREFIX) or not PIPE_LEAF.fullmatch(leaf):
+        raise BrokerError(f"{what} must be a pipe name inside {PIPE_PREFIX}")
+    return value
+
+
+def read_config_file(real: str) -> Dict[str, Any]:
+    """The parsed TOML of an existing file, or a `BrokerError` naming why it cannot be read.
+
+    Shared by the broker and the client so both refuse the same files for the
+    same reasons. A missing file is `FileNotFoundError`, left to the caller.
+    """
+    shown = os.path.abspath(real)
+    try:
+        with open(real, "rb") as fh:
+            raw = fh.read(MAX_CONFIG_BYTES + 1)
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise BrokerError(f"cannot read config {shown}: {exc.strerror}") from None
+    if len(raw) > MAX_CONFIG_BYTES:
+        raise BrokerError(f"config {shown} is larger than {MAX_CONFIG_BYTES} bytes")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise BrokerError(f"config {shown} is not UTF-8 text") from None
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        raise BrokerError(f"config {shown} is not valid TOML") from None
+    except RecursionError:
+        raise BrokerError(f"config {shown} is nested too deeply to read") from None
+
+
+def _name_list(
+    raw: Dict[str, Any], key: str, pattern: "re.Pattern[str]", limit: int
+) -> Tuple[str, ...]:
+    names = raw.get(key)
+    if not isinstance(names, list) or not 1 <= len(names) <= limit:
+        raise BrokerError(f"{key} must be a list of 1 to {limit} names")
+    for name in names:
+        if not isinstance(name, str) or not pattern.fullmatch(name):
+            raise BrokerError(f"{key} holds a name outside {pattern.pattern}")
+    if len(set(names)) != len(names):
+        raise BrokerError(f"{key} holds a duplicate name")
+    return tuple(names)
+
+
+def _sanctioned_table(
+    raw: Dict[str, Any], win: Optional[Win32] = None
+) -> Dict[str, str]:
+    table = raw.get("sanctioned")
+    if not isinstance(table, dict) or not 1 <= len(table) <= MAX_SANCTIONED:
+        raise BrokerError(
+            f"sanctioned must be a table of 1 to {MAX_SANCTIONED} tool paths"
+        )
+    seen: Dict[str, str] = {}
+    for name, tool in table.items():
+        if not SANCTIONED_NAME.fullmatch(name):
+            raise BrokerError(
+                f"sanctioned tool name {name!r} is outside {SANCTIONED_NAME.pattern}"
+            )
+        absolute = ntpath.isabs if win else os.path.isabs
+        if not isinstance(tool, str) or not absolute(tool):
+            raise BrokerError(f"sanctioned tool {name} needs an absolute path")
+        # Windows paths are case-insensitive, so two spellings are one program.
+        real = ntpath.normcase(win.realpath(tool)) if win else os.path.realpath(tool)
+        if real in seen:
+            raise BrokerError(
+                f"sanctioned tools {seen[real]} and {name} name the same program"
+            )
+        seen[real] = name
+    return dict(table)
+
+
+def _interpreters(raw: Dict[str, Any]) -> Tuple[str, ...]:
+    """The listed interpreter paths: absolute, written plainly, no repeats."""
+    if "interpreters" not in raw:
+        return ()
+    if PLATFORM.startswith("linux"):
+        raise BrokerError(
+            "interpreters is for macOS only; on Linux the launcher fixes the interpreter"
+        )
+    if PLATFORM != "darwin":
+        raise BrokerError("interpreters is for macOS only")
+    paths = raw["interpreters"]
+    if not isinstance(paths, list) or not 1 <= len(paths) <= MAX_INTERPRETERS:
+        raise BrokerError(
+            f"interpreters must be a list of 1 to {MAX_INTERPRETERS} absolute paths"
+        )
+    for path in paths:
+        if (
+            not isinstance(path, str)
+            or len(path) > MAX_PATH_LENGTH
+            or not os.path.isabs(path)
+            or os.path.normpath(path) != path
+        ):
+            raise BrokerError(
+                "interpreters holds a path that is not absolute and plain "
+                "(no .., ., or doubled slash)"
+            )
+    if len(set(paths)) != len(paths):
+        raise BrokerError("interpreters holds a duplicate path")
+    return tuple(paths)
+
+
+def _host(value: Any) -> str:
+    """An exact upstream name: lowercase labels, at least one dot, never an address."""
+    labels = value.split(".") if isinstance(value, str) else []
+    if (
+        not isinstance(value, str)
+        or len(value) > 253
+        or len(labels) < 2
+        or not all(HOST_LABEL.fullmatch(label) for label in labels)
+        # A top-level label that is all digits makes the name an address.
+        or labels[-1].isdigit()
+    ):
+        raise BrokerError(
+            "host must be an exact lowercase name with at least one dot, "
+            "no wildcard, address or port"
+        )
+    return value
+
+
+def _header_name(value: Any, what: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not HEADER_NAME.fullmatch(value)
+        or value.lower() in FRAMING_HEADERS
+        or value.lower().startswith("proxy-")
+    ):
+        raise BrokerError(f"{what} must be a header name that does not frame a request")
+    return value
+
+
+def _value_format(value: Any) -> str:
+    if (
+        not isinstance(value, str)
+        or len(value) > 32
+        or value.count("{key}") != 1
+        or not VALUE_FORMAT_REST.fullmatch(value.replace("{key}", ""))
+    ):
+        raise BrokerError(
+            "value_format must hold exactly one {key} and otherwise only "
+            "letters, digits, space and _.:-, in at most 32 characters"
+        )
+    return value
+
+
+def _proxy_service(name: str, table: Any) -> ProxyService:
+    if not isinstance(table, dict):
+        raise BrokerError(f"proxy.{name} must be a table")
+    for key in table:
+        if key not in PROXY_KEYS:
+            raise BrokerError(f"unknown proxy field {key} in proxy.{name}")
+    for key in ("host", "header", "value_format"):
+        if key not in table:
+            raise BrokerError(f"proxy.{name} needs {key}")
+    host = _host(table["host"])
+    port = table.get("port", 443)
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise BrokerError("port must be a whole number from 1 to 65535")
+    header = _header_name(table["header"], "header")
+    if header.lower() in CLIENT_HEADERS:
+        raise BrokerError("header must be a header name that does not frame a request")
+    extra = table.get("pass_headers", [])
+    if (
+        not isinstance(extra, list)
+        or len(extra) > MAX_PASS_HEADERS
+        or len({str(item).lower() for item in extra}) != len(extra)
+    ):
+        raise BrokerError(
+            f"pass_headers must be a list of up to {MAX_PASS_HEADERS} different names"
+        )
+    for item in extra:
+        try:
+            _header_name(item, "pass_headers")
+        except BrokerError:
+            raise BrokerError(
+                "pass_headers must be header names that do not frame a request"
+            ) from None
+        if item.lower() == header.lower():
+            raise BrokerError("pass_headers must not name the credential header")
+    return ProxyService(
+        host=host,
+        port=port,
+        header=header,
+        value_format=_value_format(table["value_format"]),
+        pass_headers=tuple(extra),
+    )
+
+
+def _proxies(raw: Dict[str, Any], services: Tuple[str, ...]) -> Dict[str, ProxyService]:
+    tables = raw.get("proxy")
+    if not isinstance(tables, dict):
+        tables = {}
+    for name in tables:
+        if name not in services:
+            raise BrokerError(f"proxy.{name} names a service that is not in services")
+    missing = [name for name in services if name not in tables]
+    if missing:
+        raise BrokerError(
+            f"{missing[0]} has no [proxy.{missing[0]}] table; Windows needs one per service"
+        )
+    return {name: _proxy_service(name, tables[name]) for name in services}
+
+
+def _limits(raw: Dict[str, Any]) -> ProxyLimits:
+    table = raw.get("limits", {})
+    if not isinstance(table, dict):
+        raise BrokerError("limits must be a table")
+    chosen: Dict[str, Any] = {}
+    for key, value in table.items():
+        if key not in LIMIT_KEYS:
+            raise BrokerError(f"unknown limits field {key}")
+        ceiling = getattr(DEFAULT_LIMITS, key)
+        # A count or a byte size is whole; only the times may be fractions.
+        kinds = int if isinstance(ceiling, int) else (int, float)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, kinds)
+            or not 0 < value <= ceiling
+        ):
+            raise BrokerError(
+                f"limits.{key} can only be lowered: a number above 0 up to {ceiling}"
+            )
+        chosen[key] = value
+    return ProxyLimits(**chosen)
+
+
+def _user_sid(raw: Dict[str, Any]) -> str:
+    sid = raw.get("user_sid")
+    if sid is None:
+        raise BrokerError("user_sid is required on Windows: the one allowed account")
+    if not is_sid(sid):
+        raise BrokerError("user_sid must be an account SID such as S-1-5-21-...")
+    assert isinstance(sid, str)
+    return sid
+
+
+def is_sid(value: object) -> bool:
+    """A SID in string form; each sub-authority fits the 32 bits Windows gives it."""
+    if not isinstance(value, str) or not SID_PATTERN.fullmatch(value):
+        return False
+    return all(int(part) <= 0xFFFFFFFF for part in value.split("-")[3:])
+
+
+def _read_trusted(path: str, win: Optional[Win32]) -> Dict[str, Any]:
+    shown = os.path.abspath(path)
+    try:
+        if win is not None:
+            real = check_trusted_path_windows(path, win, "the config")
+        else:
+            real = check_trusted_path(path, os.getuid(), "the config")
+            if os.lstat(real).st_uid != os.getuid():
+                raise BrokerError("the config must be owned by this user")
+        return read_config_file(real)
+    except FileNotFoundError:
+        raise BrokerError(f"no config file at {shown}") from None
+    except OSError as exc:
+        raise BrokerError(f"cannot read config {shown}: {exc.strerror}") from None
+
+
+def load_config(path: str, win: Optional[Win32] = None) -> Config:
+    """The trusted, validated config. On Windows `win` is the seam; it defaults to the real one."""
+    on_windows = PLATFORM == "win32"
+    if on_windows and win is None:
+        win = real_win32()
+    if not on_windows:
+        win = None
+    raw = _read_trusted(path, win)
+    for name in raw:
+        if name not in CONFIG_KEYS:
+            raise BrokerError(f"unknown config field {name}")
+        if name in WINDOWS_ONLY_KEYS and not on_windows:
+            raise BrokerError(f"{name} is for Windows only")
+        if name in READ_LIMIT_KEYS and on_windows:
+            raise BrokerError(
+                f"{name} is for macOS and Linux only; on Windows use [limits]"
+            )
+    services = _name_list(raw, "services", SERVICE_NAME, MAX_SERVICES)
+    sanctioned = _sanctioned_table(raw, win)
+    markers: Tuple[str, ...] = ()
+    if "agent_env_markers" in raw:
+        markers = _name_list(raw, "agent_env_markers", AGENT_MARKER_NAME, 64)
+    interpreters = _interpreters(raw)
+    vault = raw.get("vault", DEFAULT_VAULT)
+    if not isinstance(vault, str) or not VAULT_NAME.fullmatch(vault):
+        raise BrokerError("vault must be a plain vault name")
+    account = raw.get("account")
+    if account is not None and (
+        not isinstance(account, str) or not ACCOUNT_NAME.fullmatch(account)
+    ):
+        raise BrokerError("account must be a plain 1Password account name")
+    hours = raw.get("max_hours", MAX_RUN_HOURS)
+    if (
+        isinstance(hours, bool)
+        or not isinstance(hours, (int, float))
+        or not 0.0001 <= hours <= MAX_RUN_HOURS
+    ):
+        raise BrokerError(f"max_hours must be a number up to {MAX_RUN_HOURS}")
+    reads_per_hour = checked_limit(
+        HOUR_KEY, raw.get(HOUR_KEY, TOTAL_PER_HOUR), HOUR_CEILING
+    )
+    reads_per_minute = checked_limit(
+        SERVICE_MINUTE_KEY,
+        raw.get(SERVICE_MINUTE_KEY, PER_SERVICE_PER_MINUTE),
+        SERVICE_MINUTE_CEILING,
+    )
+    override = raw.get("socket")
+    if on_windows:
+        if override is not None:
+            pipe_name(override if isinstance(override, str) else "", "socket")
+    elif override is not None and (
+        not isinstance(override, str) or not os.path.isabs(override)
+    ):
+        raise BrokerError("socket must be an absolute path")
+    windows: Dict[str, Any] = {}
+    if on_windows:
+        windows = {
+            "user_sid": _user_sid(raw),
+            "proxies": _proxies(raw, services),
+            "limits": _limits(raw),
+        }
+    return Config(
+        services=services,
+        sanctioned=sanctioned,
+        vault=vault,
+        account=account,
+        # Windows finds op on the service's own machine PATH, never here.
+        op="" if on_windows else shutil.which("op") or "",
+        max_seconds=float(hours) * 3600,
+        socket_override=override,
+        agent_env_markers=markers,
+        interpreters=interpreters,
+        max_reads_per_hour=reads_per_hour,
+        max_reads_per_service_per_minute=reads_per_minute,
+        read_limit_sources=(
+            "config" if HOUR_KEY in raw else "default",
+            "config" if SERVICE_MINUTE_KEY in raw else "default",
+        ),
+        **windows,
+    )
+
+
+def refuse_in_agent_session(
+    environ: Dict[str, str], extra_markers: Tuple[str, ...] = ()
+) -> None:
+    """Starting the broker is the operator's act, in a plain terminal."""
+    markers: List[str] = [*BUILTIN_AGENT_MARKERS, *extra_markers]
+    if any(environ.get(name) for name in markers):
+        raise BrokerError("refusing: starting the key broker is the operator's act")
+
+
+def refuse_key_in_environment(
+    environ: Dict[str, str], services: Tuple[str, ...]
+) -> None:
+    """The broker's own environment holds no key."""
+    present = [name for name in services if name in environ]
+    if present:
+        raise BrokerError(f"the environment carries {', '.join(present)}; unset it")

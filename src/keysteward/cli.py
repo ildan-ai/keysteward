@@ -1,0 +1,634 @@
+"""`keysteward start | stop | status | get`, and the four stable command names.
+
+The stable names `key-broker-start`, `key-broker-stop`, `key-broker-status` and
+`key-broker-get` run the same code as the subcommands and behave as the scripts
+they replace: same output, same exit codes.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import select
+import signal
+import subprocess
+import sys
+import time
+from typing import Dict, List, Mapping, Optional, Sequence
+
+from keysteward.rotating_log import open_log_fd
+
+HINT = "key broker is not running; start it in a terminal with key-broker-start"
+START_REFUSAL = "refusing: starting the key broker is the operator's act; run it in a plain terminal"
+MIN_PYTHON = (3, 11)
+MAX_BEAT_AGE = 120
+# How often start looks for the first status beat, and for how long.
+START_POLL_SECONDS = 0.5
+START_WAIT_SECONDS = 180
+STOP_WAIT_SECONDS = 15
+READY_WAIT_SECONDS = 5
+DAEMON_MODULE = "keysteward.daemon"
+HELP = (
+    "  start   start the daemon in the background (run it in a plain terminal)\n"
+    "  stop    stop the daemon this start recorded\n"
+    "  status  report whether the daemon is alive and inside its cap\n"
+    "  get     print one secret to a pipe, for a listed program"
+)
+LINUX_HELP = (
+    "\n  launcher  install or check the launcher that a tool's first line names"
+)
+
+
+def _in_agent_session(extra: Sequence[str] = ()) -> bool:
+    from keysteward.config import BUILTIN_AGENT_MARKERS
+
+    return any(os.environ.get(name) for name in (*BUILTIN_AGENT_MARKERS, *extra))
+
+
+def _say(text: str, *, err: bool = False) -> None:
+    print(text, file=sys.stderr if err else sys.stdout, flush=True)
+
+
+# ------------------------------- processes --------------------------------
+
+
+def _ps(pid: int, field: str) -> Optional[str]:
+    """One `ps` field of a process, or None when no such process exists."""
+    env = {**os.environ, "LC_ALL": "C"}
+    result = subprocess.run(
+        ["ps", "-o", f"{field}=", "-p", str(pid)],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    text = result.stdout.strip()
+    return text if result.returncode == 0 and text else None
+
+
+def process_alive(pid: int) -> bool:
+    """Whether the process exists and is not a zombie waiting to be reaped."""
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    state = _ps(pid, "stat")
+    return state is not None and not state.startswith("Z")
+
+
+def runs_daemon(command: str) -> bool:
+    """Whether a command line is a Python interpreter running this package's daemon.
+
+    Matched by shape, not by a word anywhere in the line: the interpreter, then
+    only flags, then `-m keysteward.daemon`.
+    """
+    parts = command.split()
+    if not parts or not os.path.basename(parts[0]).lower().startswith("python"):
+        return False
+    rest = parts[1:]
+    for index, word in enumerate(rest):
+        if word == "-m":
+            return rest[index + 1 : index + 2] == [DAEMON_MODULE]
+        if not word.startswith("-"):
+            return False
+    return False
+
+
+def is_broker(pid: int, recorded: Dict[str, str]) -> bool:
+    """The pid is alive, runs the daemon, and is the process the pid file recorded."""
+    if not process_alive(pid):
+        return False
+    command = _ps(pid, "command")
+    started = _ps(pid, "lstart")
+    return (
+        command is not None
+        and runs_daemon(command)
+        and recorded.get("started") == started
+        and recorded.get("command") == command
+    )
+
+
+# ------------------------------ state files -------------------------------
+
+
+def _paths() -> Dict[str, str]:
+    from keysteward.config import log_path, state_dir, status_path
+
+    state = state_dir()
+    return {
+        "state": state,
+        "log": log_path(),
+        "pid": os.path.join(state, "pid"),
+        "status": status_path(),
+    }
+
+
+def _visible(text: str) -> str:
+    """The text with each control character spelled out, so a path cannot fake a line."""
+    return "".join(
+        ch if ch.isprintable() else ch.encode("unicode_escape").decode() for ch in text
+    )
+
+
+def effective_path_lines(
+    socket: str, log: str, status: str, sources: Mapping[str, str]
+) -> List[str]:
+    """The block `start` prints: each path the daemon will use and where it came from."""
+    lines = ["paths this start will use:"]
+    for label, path in (("socket", socket), ("log", log), ("status", status)):
+        source = sources[label]
+        note = f"set by {source}" if source.startswith("KEY_BROKER_") else source
+        lines.append(f"  {label}: {_visible(path)} ({note})")
+    return lines
+
+
+def path_sources(
+    config_socket: Optional[str], environ: Mapping[str, str]
+) -> Dict[str, str]:
+    """Where each path comes from: a variable name, the config, or the default.
+
+    The socket order is the client's: variable, then config, then default.
+    """
+    socket = "default"
+    if environ.get("KEY_BROKER_SOCKET"):
+        socket = "KEY_BROKER_SOCKET"
+    elif config_socket:
+        socket = "config"
+    return {
+        "socket": socket,
+        "log": "KEY_BROKER_LOG" if environ.get("KEY_BROKER_LOG") else "default",
+        "status": "KEY_BROKER_STATUS"
+        if environ.get("KEY_BROKER_STATUS")
+        else "default",
+    }
+
+
+def read_pidfile(path: str) -> Optional[Dict[str, str]]:
+    """The recorded pid, start time and command line, or None when there is no file."""
+    try:
+        with open(path) as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return None
+    if not lines or not lines[0].strip().isdigit():
+        return None
+    record = {"pid": lines[0].strip()}
+    if len(lines) >= 3:
+        record["started"] = lines[1]
+        record["command"] = lines[2]
+    return record
+
+
+def write_pidfile(path: str, pid: int) -> None:
+    command = _ps(pid, "command") or ""
+    started = _ps(pid, "lstart") or ""
+    tmp = f"{path}.tmp"
+    # A fresh file that is never a followed link, so a planted name cannot make
+    # this write land on another file.
+    _remove(tmp)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    with open(os.open(tmp, flags, 0o600), "w") as out:
+        out.write(f"{pid}\n{started}\n{command}\n")
+    os.replace(tmp, path)
+
+
+def _remove(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+# --------------------------------- start ----------------------------------
+
+
+def state_dir_problem(path: str) -> Optional[str]:
+    """Why the folder holding the pid file and the status file cannot be trusted, if so.
+
+    `makedirs` leaves an existing folder as it found it, so ownership and mode
+    are checked here. This is the same rule the socket folder follows in
+    `Broker.acquire`: an owned folder with wider bits is made private rather
+    than refused; a foreign owner is the case we cannot fix, so it is refused.
+    """
+    # Same rule as the socket folder: an owned folder is made private, a
+    # foreign owner is the case we cannot fix.
+    if os.stat(path).st_uid != os.getuid():
+        return f"{path} must be owned by this user"
+    os.chmod(path, 0o700)
+    return None
+
+
+def start(version_info: Optional[Sequence[int]] = None) -> int:
+    version = tuple(sys.version_info[:2] if version_info is None else version_info[:2])
+    if version < MIN_PYTHON:
+        found = "%d.%d" % version
+        _say(f"key-broker needs Python 3.11 or later; python3 is {found}", err=True)
+        return 1
+    refusal = START_REFUSAL
+    if _in_agent_session():
+        _say(refusal, err=True)
+        return 1
+    from keysteward import config as cfg
+    from keysteward.errors import BrokerError
+    from keysteward.ratelimit import HOUR_CEILING, SERVICE_MINUTE_CEILING
+
+    try:
+        loaded = cfg.load_config(cfg.config_path(None))
+    except BrokerError as exc:
+        _say(f"key-broker: {exc}", err=True)
+        return 1
+    if _in_agent_session(loaded.agent_env_markers):
+        _say(refusal, err=True)
+        return 1
+    # The operator reads what will be trusted before any approval is asked for.
+    _say("sanctioned tools this start will serve:")
+    for name, path in sorted(loaded.sanctioned.items()):
+        _say(f"  {name}: {path}")
+    if cfg.PLATFORM.startswith("linux"):
+        from keysteward.launcher_cmd import start_lines
+
+        for line in start_lines(loaded.sanctioned):
+            _say(line)
+    # A raised limit is seen here, before the approval.
+    hour_source, minute_source = loaded.read_limit_sources
+    _say(
+        f"limits: {loaded.max_reads_per_hour} reads an hour "
+        f"({hour_source}, ceiling {HOUR_CEILING}), "
+        f"{loaded.max_reads_per_service_per_minute} reads a minute per service "
+        f"({minute_source}, ceiling {SERVICE_MINUTE_CEILING})"
+    )
+
+    paths = _paths()
+    # A planted variable cannot move these without the operator seeing it here.
+    for line in effective_path_lines(
+        cfg.socket_path(loaded),
+        paths["log"],
+        paths["status"],
+        path_sources(loaded.socket_override, os.environ),
+    ):
+        _say(line)
+    os.makedirs(os.path.dirname(paths["log"]) or ".", exist_ok=True)
+    os.makedirs(paths["state"], mode=0o700, exist_ok=True)
+    problem = state_dir_problem(paths["state"])
+    if problem:
+        _say(problem, err=True)
+        return 1
+    # One start at a time. The kernel lock lasts until this process exits, by any
+    # path, so nothing is left to clean up.
+    import fcntl  # POSIX only; Windows starts through the service
+
+    lock_fd = os.open(
+        paths["pid"] + ".lock", os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600
+    )
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        _say("another key-broker-start is running", err=True)
+        return 1
+    running = _running_broker_pid()
+    if running is not None:
+        _say(
+            f"a key broker is already running (pid {running}); "
+            "stop it with key-broker-stop",
+            err=True,
+        )
+        return 1
+    _remove(paths["pid"])
+    _remove(paths["status"])
+    return _launch(paths)
+
+
+def _running_broker_pid() -> Optional[int]:
+    listing = subprocess.run(
+        ["ps", "-eo", "pid=,command="], capture_output=True, text=True, check=False
+    )
+    for line in listing.stdout.splitlines():
+        pid, _, command = line.strip().partition(" ")
+        if pid.isdigit() and int(pid) != os.getpid() and runs_daemon(command.strip()):
+            return int(pid)
+    return None
+
+
+# Loader variables name code to load into a process before its first line runs.
+# The daemon holds every key and has no use for them, and -I does not cover them.
+LOADER_PREFIXES = ("LD_", "DYLD_")
+# The C library loads converter and locale code from the folders these name.
+LIBC_MODULE_NAMES = frozenset({"GCONV_PATH", "LOCPATH", "NLSPATH"})
+
+
+def daemon_environment(environ: Mapping[str, str], ready_fd: str) -> Dict[str, str]:
+    """The environment the daemon starts with: the caller's, minus loader variables."""
+    kept = {
+        k: v
+        for k, v in environ.items()
+        if not k.startswith(LOADER_PREFIXES) and k not in LIBC_MODULE_NAMES
+    }
+    return {**kept, "KEY_BROKER_READY_FD": ready_fd}
+
+
+def _launch(paths: Dict[str, str]) -> int:
+    # -I: the daemon ignores PYTHON* variables and the user site, so nothing the
+    # operator's shell exports can load other code into the key process.
+    argv = [sys.executable, "-I", "-m", DAEMON_MODULE]
+
+    # The python.org framework build re-executes itself as its app bundle just
+    # after start, so the record waits for the daemon's ready byte: by then the
+    # daemon runs its own code and its command line is final.
+    read_fd, write_fd = os.pipe()
+    child_env = daemon_environment(os.environ, str(write_fd))
+
+    with os.fdopen(open_log_fd(paths["log"]), "ab") as log:
+        child = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            close_fds=True,
+            start_new_session=True,
+            pass_fds=(write_fd,),
+            env=child_env,
+        )
+    os.close(write_fd)
+    try:
+        return _await_broker(paths, child, read_fd)
+    finally:
+        os.close(read_fd)
+
+
+def _ready_answer(read_fd: int, timeout: float) -> Optional[bytes]:
+    """b"." once the daemon runs its own code, b"" if it ended first, None if not yet."""
+    try:
+        readable, _, _ = select.select([read_fd], [], [], timeout)
+        return os.read(read_fd, 1) if readable else None
+    except OSError:
+        return b""
+
+
+def _await_broker(
+    paths: Dict[str, str], child: "subprocess.Popen[bytes]", read_fd: int
+) -> int:
+    answer = _ready_answer(read_fd, READY_WAIT_SECONDS)
+    if answer == b"":
+        # The pipe closed with no byte: the daemon ended before its own code ran.
+        try:
+            child.wait(timeout=STOP_WAIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+        _say("the key broker exited before it was ready; last log lines:", err=True)
+        _say(_tail(paths["log"], 5), err=True)
+        return 1
+    # A daemon that is slow to reach its own code is recorded now, so stop can find
+    # it, and recorded again when its byte arrives, when its command line is final.
+    write_pidfile(paths["pid"], child.pid)
+    ready = answer == b"."
+
+    _say(
+        "key broker starting in the background; approve the 1Password prompt. "
+        f"log: {paths['log']}"
+    )
+    deadline = time.monotonic() + START_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        time.sleep(START_POLL_SECONDS)
+        if not ready and _ready_answer(read_fd, 0) == b".":
+            write_pidfile(paths["pid"], child.pid)
+            ready = True
+        if child.poll() is not None:
+            _say("the key broker exited; last log lines:", err=True)
+            _say(_tail(paths["log"], 5), err=True)
+            return 1
+        if os.path.isfile(paths["status"]):
+            # The byte comes before any status, but both can land between two polls.
+            if not ready and _ready_answer(read_fd, 0) == b".":
+                write_pidfile(paths["pid"], child.pid)
+            _say(
+                f"key broker is serving (pid {child.pid}); you can close this terminal"
+            )
+            status()
+            return 0
+    _say(
+        f"no status after three minutes; the broker is still running (pid {child.pid}); "
+        f"check the log: {paths['log']}",
+        err=True,
+    )
+    return 1
+
+
+def _tail(path: str, lines: int) -> str:
+    try:
+        with open(path, errors="replace") as fh:
+            return "\n".join(fh.read().splitlines()[-lines:])
+    except OSError:
+        return ""
+
+
+# ---------------------------------- stop ----------------------------------
+
+
+def stop() -> int:
+    if _in_agent_session():
+        _say(
+            "refusing: stopping the key broker cuts key access for every tool; "
+            "the operator runs it",
+            err=True,
+        )
+        return 1
+    paths = _paths()
+    record = read_pidfile(paths["pid"])
+    if record is None:
+        _say("no key broker is running")
+        return 0
+    pid = int(record["pid"])
+    if not is_broker(pid, record):
+        _say(f"pid {pid} is not a running key broker; nothing was signalled")
+        _remove(paths["pid"])
+        return 0
+    _say(f"stopping key broker pid {pid}")
+    os.kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + STOP_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        if not process_alive(pid):
+            _remove(paths["pid"])
+            _say("stopped")
+            return 0
+        time.sleep(0.2)
+    _say("still running after 15 seconds; check the log", err=True)
+    return 1
+
+
+# --------------------------------- status ---------------------------------
+
+
+def status() -> int:
+    """Exit 0 fresh, 1 stale, 2 no status file. Never prints a key."""
+    code = _status_checks()
+    from keysteward import config as cfg
+
+    if cfg.PLATFORM.startswith("linux"):
+        from keysteward.launcher_cmd import status_line
+
+        _say(status_line())
+    say_log_state(_paths()["log"])
+    return code
+
+
+def say_log_state(log: str) -> None:
+    """The rotated-file count and size, and a warning past the threshold."""
+    from keysteward.rotating_log import status_lines
+
+    for line in status_lines(log):
+        _say(line)
+
+
+def _status_checks() -> int:
+    path = _paths()["status"]
+    if not os.path.isfile(path):
+        _say(HINT, err=True)
+        return 2
+    try:
+        with open(path) as fh:
+            data = json.load(fh)
+        beat = float(data["beat"])
+        cap_at = float(data["cap_at"])
+        services = _service_names(data["services"])
+        # NaN and infinity parse as JSON numbers; neither is a time.
+        if not (math.isfinite(beat) and math.isfinite(cap_at)):
+            raise ValueError("not a finite time")
+        budget = _budget_line(data, services)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
+        _say("stale: the status file is unreadable")
+        _say(HINT)
+        return 1
+    now = time.time()
+    age = int(now - beat)
+    if age > MAX_BEAT_AGE:
+        _say(f"stale: last beat {age}s ago (limit {MAX_BEAT_AGE}s)")
+        _say(HINT)
+        return 1
+    left = int(cap_at - now)
+    if left <= 0:
+        _say(f"stale: the cap passed {-left}s ago")
+        _say(HINT)
+        return 1
+    _say(
+        f"fresh: last beat {age}s ago, {left}s to the cap, serving {', '.join(services)}"
+    )
+    _say(budget)
+    return 0
+
+
+def _service_names(value: object) -> List[str]:
+    """Names from the status file, which a user can write: each must be a plain name."""
+    from keysteward.config import SERVICE_NAME
+
+    if not isinstance(value, list):
+        raise ValueError("services is not a list")
+    for name in value:
+        if not isinstance(name, str) or not SERVICE_NAME.fullmatch(name):
+            raise ValueError("not a service name")
+    return list(value)
+
+
+def _count(value: object, low: int, high: int) -> int:
+    """A whole number in range. A bool, a float and NaN are not."""
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError("not a count in range")
+    return value
+
+
+def _budget_line(data: Dict[str, object], services: List[str]) -> str:
+    """The `budget:` line, or the not-reported line for a broker without the fields.
+
+    Some of the three fields and not all, or any field out of range, is a file
+    that cannot be trusted and raises ValueError.
+    """
+    from keysteward.ratelimit import HOUR_CEILING, SERVICE_MINUTE_CEILING
+
+    fields = ("limits", "hour_used", "minute_used")
+    present = [name in data for name in fields]
+    if not any(present):
+        return "budget: not reported by this broker version"
+    if not all(present):
+        raise ValueError("some budget fields are missing")
+    limits, used, by_service = data["limits"], data["hour_used"], data["minute_used"]
+    if not isinstance(limits, dict) or set(limits) != {"hour", "service_minute"}:
+        raise ValueError("limits is not the two bounds")
+    hour_limit = _count(limits["hour"], 1, HOUR_CEILING)
+    minute_limit = _count(limits["service_minute"], 1, SERVICE_MINUTE_CEILING)
+    hour_used = _count(used, 0, hour_limit)
+    if not isinstance(by_service, dict):
+        raise ValueError("minute_used is not a table")
+    for name, count in by_service.items():
+        if name not in services:
+            raise ValueError("a service in minute_used is not served")
+        _count(count, 0, minute_limit)
+    line = f"budget: {hour_used} of {hour_limit} reads used in the last hour, "
+    line += f"{hour_limit - hour_used} left"
+    busy = [
+        f"{name} {by_service[name]} of {minute_limit}"
+        for name in sorted(by_service)
+        if by_service[name]
+    ]
+    if busy:
+        line += f"; per service last minute: {', '.join(busy)}"
+    return line + " (as of the last beat)"
+
+
+# ------------------------------ entry points ------------------------------
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    usage = "usage: keysteward {start|stop|status|get <SERVICE>}"
+    from keysteward import config as cfg
+
+    windows = cfg.PLATFORM == "win32"
+    if windows:
+        from keysteward import cli_windows
+
+        usage, extended = cli_windows.USAGE, cli_windows.HELP
+    else:
+        extended = HELP + (LINUX_HELP if cfg.PLATFORM.startswith("linux") else "")
+    if not args:
+        _say(usage, err=True)
+        return 2
+    if args in (["--help"], ["-h"]):
+        _say(usage + "\n" + extended)
+        return 0
+    verb, rest = args[0], args[1:]
+    if verb == "get":
+        from keysteward.client import main as get
+
+        return get(rest, prog="keysteward get")
+    if verb == "launcher" and cfg.PLATFORM.startswith("linux"):
+        from keysteward.launcher_cmd import run as launcher
+
+        return launcher(rest)
+    if windows:
+        handled = cli_windows.run(verb, rest)
+        if handled is not None:
+            return handled
+    if verb in ("start", "stop", "status") and not rest:
+        return {"start": start, "stop": stop, "status": status}[verb]()
+    _say(usage, err=True)
+    return 2
+
+
+def _stable(verb: str) -> None:
+    if sys.argv[1:] in (["--help"], ["-h"]):
+        _say(f"usage: key-broker-{verb}")
+        sys.exit(0)
+    # The scripts these replace ignored any arguments, so these do too.
+    sys.exit(main([verb]))
+
+
+def start_main() -> None:
+    _stable("start")
+
+
+def stop_main() -> None:
+    _stable("stop")
+
+
+def status_main() -> None:
+    _stable("status")
