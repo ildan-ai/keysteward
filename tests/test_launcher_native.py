@@ -658,6 +658,20 @@ def test_a_refused_environment_name_stops_the_launcher_before_anything_runs(
     assert plaunch.launcher_refuses(name)
 
 
+@pytest.mark.parametrize("name", ["GCONV_PATH", "LOCPATH", "NLSPATH"])
+def test_the_launcher_refuses_a_name_that_makes_libc_load_a_module(
+    native, short_dir, name
+):
+    # glibc loads a converter or locale object from these folders when a program
+    # converts a character set, so the launcher refuses them by name.
+    marker = short_dir / "ran"
+    script = short_dir / "marker.py"
+    script.write_text(f"open({str(marker)!r}, 'w').write('x')\n")
+    done = run_launcher(native, script, env={name: str(short_dir)})
+    assert done.returncode == 126 and not marker.exists()
+    assert b"environment holds a name that loads code" in done.stderr
+
+
 def test_the_launcher_agrees_with_the_broker_on_every_name_it_checks(native, short_dir):
     script = short_dir / "ok.py"
     script.write_text("print('ran')\n")

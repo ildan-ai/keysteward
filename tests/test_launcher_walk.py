@@ -319,6 +319,12 @@ def test_an_injection_variable_in_the_launcher_is_refused_with_env(machine):
     assert verdict_of(machine).why == "env"
 
 
+@pytest.mark.parametrize("name", ["GCONV_PATH", "LOCPATH", "NLSPATH"])
+def test_a_libc_module_variable_in_the_launcher_is_refused_with_env(machine, name):
+    machine.honest_chain(launcher_env=(name,))
+    assert verdict_of(machine).why == "env"
+
+
 def test_a_process_with_no_namespace_links_is_unreadable(machine):
     machine.honest_chain()
     write_launch_proc(

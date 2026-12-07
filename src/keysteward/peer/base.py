@@ -16,10 +16,15 @@ from keysteward.trust import check_trusted_path
 # Peer is depth 0; a sanctioned tool must be found within this many parents.
 MAX_ANCESTOR_DEPTH = 4
 
+# The C library loads converter and locale code from the folders these name, when a
+# program converts a character set or sets a locale. The daemon drops them from its
+# own environment and the peer checks refuse them, from this one list.
+LIBC_MODULE_NAMES = frozenset({"GCONV_PATH", "LOCPATH", "NLSPATH"})
+
 # Interpreter and loader variables that run other code inside a sanctioned tool.
 # Each name was measured or is documented to make its interpreter load or run
 # code the script does not name.
-INJECTION_ENV = frozenset(
+INJECTION_ENV = LIBC_MODULE_NAMES | frozenset(
     {
         "PYTHONPATH",
         "PYTHONSTARTUP",
@@ -255,6 +260,12 @@ class PathRules:
         allowed = harmless_flags(base)
         for argument in info.argv[1:]:
             if not argument.startswith("-"):
+                # A shell whose argv[0] starts with "-" is a login shell and reads
+                # the user's profile files before the script, whatever its flags.
+                # A login shell with no script (a terminal's own) is not refused:
+                # it names nothing, so the walk passes it.
+                if info.argv[:1] and info.argv[0].startswith("-"):
+                    return _REFUSED
                 # A relative script path cannot be tied to a file safely.
                 return os.path.realpath(argument) if os.path.isabs(argument) else None
             if argument not in allowed:

@@ -37,7 +37,7 @@ static const char *const REFUSED_NAMES[] = {
     "NODE_PATH", "PERLLIB", "PERL5DB", "PERL5DB_THREADED", "SHELLOPTS", "BASHOPTS",
     "PS4", "ENV", "FPATH", "ZDOTDIR", "GEM_PATH", "GEM_HOME", "GEM_SPEC_CACHE",
     "RUBYGEMS_GEMDEPS", "BUNDLE_GEMFILE", "BUNDLE_PATH", "NODE_COMPILE_CACHE",
-    "GLIBC_TUNABLES",
+    "GLIBC_TUNABLES", "GCONV_PATH", "LOCPATH", "NLSPATH",
 };
 static const char *const REFUSED_PREFIXES[] = {"DYLD_", "LD_", "BASH_FUNC_"};
 /* Any other PYTHON* name is refused too, except these two, which never change what loads. */

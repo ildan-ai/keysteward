@@ -133,6 +133,9 @@ def test_a_sanctioned_script_under_an_interpreter_is_accepted_through_a_child(
         "NODE_OPTIONS",
         "LD_PRELOAD",
         "DYLD_INSERT_LIBRARIES",
+        "GCONV_PATH",
+        "LOCPATH",
+        "NLSPATH",
     ],
 )
 def test_an_injection_variable_in_a_counted_process_is_refused(

@@ -326,6 +326,56 @@ def test_the_variables_that_make_a_shell_read_a_file_are_injection_variables(nam
     assert pbase.is_injection_env(name)
 
 
+def login_verdict(short_dir, exe_name, argv0):
+    """A pinned interpreter run on a listed script with `argv0` as its argv[0]."""
+    tool = short_dir / "build.sh"
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    exe = short_dir / exe_name
+    exe.write_text("")
+    exe.chmod(0o755)
+    head = argv0 if argv0 is not None else str(exe)
+    flags = ("-f",) if exe_name == "zsh" else ()
+    procs = {10: proc(10, 1, str(exe), (head, *flags, str(tool)))}
+    inspector = FakeInspector((os.getuid(), 10), procs)
+    verifier = pbase.PeerVerifier(
+        inspector,
+        {"build": str(tool)},
+        os.getuid(),
+        interpreter_roots=(str(short_dir),),
+    )
+    return verifier.verify(None)
+
+
+@pytest.mark.parametrize("name", ["bash", "sh", "zsh", "dash"])
+def test_a_shell_started_as_a_login_shell_is_refused(short_dir, name):
+    # A leading dash in argv[0] makes a shell read the user's profile files before
+    # the script, and zsh -f does not cover bash or sh.
+    assert not login_verdict(short_dir, name, f"-{name}").allowed
+
+
+@pytest.mark.parametrize("name", ["bash", "sh", "zsh", "dash"])
+def test_the_same_shell_with_a_normal_argv0_is_accepted(short_dir, name):
+    assert login_verdict(short_dir, name, None).allowed
+    (short_dir / "n").mkdir()
+    assert login_verdict(short_dir / "n", name, name).allowed
+
+
+def test_a_login_shell_with_no_script_above_the_peer_does_not_end_the_walk(short_dir):
+    # A terminal's own shell is a login shell with no script. It is not a match and
+    # not an attack, so the walk passes it and the listed tool below it still counts.
+    tool = write_tool(short_dir)
+    other = write_tool(short_dir, "other-tool")
+    procs = {
+        10: proc(10, 20, str(other), (str(other),)),
+        20: proc(20, 30, "/bin/zsh", ("-zsh",)),
+        30: proc(30, 1, str(tool), (str(tool),)),
+    }
+    inspector = FakeInspector((os.getuid(), 10), procs)
+    verifier = pbase.PeerVerifier(inspector, {"alpha": str(tool)}, os.getuid())
+    assert verifier.verify(None).allowed
+
+
 def test_an_interpreter_in_a_pinned_folder_that_others_can_write_is_refused(short_dir):
     tool = short_dir / "build.sh"
     tool.write_text("#!/bin/bash\n")
