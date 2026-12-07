@@ -18,8 +18,8 @@ from typing import Dict, Optional, Tuple
 from keysteward.config import BUILTIN_AGENT_MARKERS
 from keysteward.errors import BrokerError
 from keysteward.peer.base import (
-    HARMLESS_INTERPRETER_FLAGS,
     INJECTION_ENV,
+    harmless_flags,
     is_python_env_refused,
 )
 from keysteward.trust import check_trusted_path_windows
@@ -144,11 +144,12 @@ class WindowsPeerVerifier:
         base = ntpath.basename(executable).lower().removesuffix(".exe")
         if not INTERPRETER.match(base):
             return executable
+        allowed = harmless_flags(base)
         for argument in split_command_line(info.command_line)[1:]:
             if not argument.startswith("-"):
                 # A relative script path cannot be tied to a file safely.
                 return self._win.realpath(argument) if ntpath.isabs(argument) else None
-            if argument not in HARMLESS_INTERPRETER_FLAGS:
+            if argument not in allowed:
                 return None
         return None
 

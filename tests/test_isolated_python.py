@@ -264,6 +264,61 @@ def test_a_zsh_tool_started_without_startup_files_is_accepted(short_dir):
     assert zsh_verdict(short_dir, ["-f"]).allowed
 
 
+def flagged_verdict(short_dir, exe_name, flags):
+    """A pinned interpreter started with `flags` before a sanctioned script."""
+    tool = short_dir / "build.sh"
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    exe = short_dir / exe_name
+    exe.write_text("")
+    exe.chmod(0o755)
+    argv = (str(exe), *flags, str(tool))
+    procs = {10: proc(10, 1, str(exe), argv)}
+    inspector = FakeInspector((os.getuid(), 10), procs)
+    verifier = pbase.PeerVerifier(
+        inspector,
+        {"build": str(tool)},
+        os.getuid(),
+        interpreter_roots=(str(short_dir),),
+    )
+    return verifier.verify(None)
+
+
+@pytest.mark.parametrize(
+    "name,flag",
+    [
+        # -s reads the program from stdin and the next word becomes $1.
+        ("sh", "-s"),
+        ("bash", "-s"),
+        ("dash", "-s"),
+        ("zsh", "-s"),
+        # -I is an include directory for these, and -E takes code in ruby.
+        ("perl", "-I"),
+        ("perl", "-E"),
+        ("ruby", "-I"),
+        ("ruby", "-E"),
+        ("node", "-I"),
+        ("node", "-s"),
+    ],
+)
+def test_a_flag_that_is_harmless_for_python_is_refused_for_other_interpreters(
+    short_dir, name, flag
+):
+    assert not flagged_verdict(short_dir, name, [flag]).allowed
+
+
+def test_a_zsh_tool_started_with_no_startup_files_and_stdin_is_refused(short_dir):
+    assert not flagged_verdict(short_dir, "zsh", ["-f", "-s"]).allowed
+
+
+def test_each_interpreter_family_has_its_own_harmless_flags():
+    assert pbase.harmless_flags("python3") >= {"-I", "-u"}
+    assert "-f" not in pbase.harmless_flags("python3")
+    assert pbase.harmless_flags("zsh") == {"-f"}
+    for name in ("sh", "bash", "dash", "node", "ruby", "perl"):
+        assert pbase.harmless_flags(name) == frozenset()
+
+
 @pytest.mark.parametrize(
     "name", ["BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "ZDOTDIR"]
 )

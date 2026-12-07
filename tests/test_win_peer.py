@@ -130,6 +130,12 @@ def test_a_harmless_interpreter_flag_is_accepted(flag):
     assert Rig().tool(script(TOOL, flag)).allowed
 
 
+@pytest.mark.parametrize("image", [r"C:\Perl\perl.exe", r"C:\Ruby\ruby.exe"])
+@pytest.mark.parametrize("flag", ["-I", "-E", "-s"])
+def test_a_python_flag_is_refused_for_perl_and_ruby(image, flag):
+    assert not Rig().tool(script(TOOL, flag, image=image)).allowed
+
+
 @pytest.mark.parametrize("flag", ["-c", "-m", "-X", "-W"])
 def test_an_interpreter_flag_that_runs_other_code_is_refused(flag):
     verdict = Rig().tool(script(TOOL, flag))
