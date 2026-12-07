@@ -15,4 +15,4 @@
 
 ## Control paths
 
-- [ ] This touches `peer/`, `runners/`, `harden.py`, `trust.py`, `config.py`, `server.py` or `cli.py`, and a code owner who did not write it has reviewed it.
+- [ ] This touches `peer/`, `runners/`, `harden.py`, `trust.py`, `config.py`, `server.py` or `cli.py`, and it carries a test that fails if the control is removed.

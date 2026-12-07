@@ -1,6 +1,6 @@
-# Control paths need a code owner's approval. The code owner approves and does
-# not author: changes to these paths come from a contributor or a fork.
-# Enable "Require review from Code Owners" in the branch protection for main.
+# This file records who owns the control paths. GitHub requests the owner's review
+# on a change to them. The branch protection for main does not require it: there is
+# one maintainer, who reads each control-path change at the head they merge.
 /src/keysteward/peer/               @mike-ildan
 /src/keysteward/runners/            @mike-ildan
 /src/keysteward/harden.py           @mike-ildan

@@ -28,9 +28,9 @@ A test for a behavior or a bug must be run against code that lacks the behavior 
 
 Validate any name that reaches a template, an argument vector or a path with `fullmatch`. Python's `$` matches before a trailing newline.
 
-## Control paths need a second reviewer
+## Control paths get a closer read
 
-A change under `src/keysteward/peer/`, `src/keysteward/runners/`, `harden.py`, `trust.py`, `server.py` or `config.py` is a change to a control. It needs review from a code owner who did not write it, and a test that fails if the control is removed.
+A change under `src/keysteward/peer/`, `src/keysteward/runners/`, `harden.py`, `trust.py`, `server.py` or `config.py` is a change to a control. `.github/CODEOWNERS` names its owner, and GitHub requests that review, but the repository does not require it. There is one maintainer, who reads each control-path change at the head they merge. The change needs a test that fails if the control is removed, and every required check must pass.
 
 ## What not to include
 
