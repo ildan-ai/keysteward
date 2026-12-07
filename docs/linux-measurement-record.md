@@ -67,42 +67,42 @@ These were in the measurement harness, not in the broker:
 ## Packaged wheel measurement: ildan_keysteward-0.1.0-py3-none-manylinux2014_aarch64.musllinux_1_2_aarch64.whl
 
 - Wheel: `ildan_keysteward-0.1.0-py3-none-manylinux2014_aarch64.musllinux_1_2_aarch64.whl`
-- Wheel SHA-256: `5081ef847e3f539c747bf372e42df8a016bef97aaaf1837a1acc63b2e994d5a5`
-- Launcher (`ks-launch`) SHA-256: `acf3b29917c906edc91854a858e6fc8076115581c35590b20300ef5498f65cf8`
-- Git tree sha of the measured commit: `f869e36ff497e6b82557eb36caf234bee34279fe`
-- Measurement script SHA-256 (the launcher that ran this): `76486bd9c1e382d5119b8f27dc5e597fe55dd3d16d49d40db743c2870ea72d79`
+- Wheel SHA-256: `c3d32691857e2264cbc7506a16ff16916fd12435d6461bfa3d6bc6497db6a51e`
+- Launcher (`ks-launch`) SHA-256: `f74bb73c5972c0d9713e029ee172c3b9d8d4bc8782c53552a3a7caa3ec259bd0`
+- Git tree sha of the measured commit: `6deb87c6a374baa31f5460c73e05ebdfa9d22526`
+- Measurement script SHA-256 (the launcher that ran this): `c4affb5decb56921358238be13edd66524d813a9b6d486598adf9b919504eae9`
 - Machine: Ubuntu 24.04.5 LTS, kernel `6.8.0-151-generic`, aarch64, Python 3.12.3; Yama `ptrace_scope` 2 for the whole session.
 - User: an unprivileged account whose groups are its own and `systemd-journal` (the name is withheld). Every process in the run, the attacker included, ran as that user.
 - `op`: package 1password-cli 2.43.0-1 arm64; layout: `/usr/bin/op root:onepassword-cli 2755`; `/usr/bin root:root 755`; `/usr root:root 755`
 - Desktop app package: not installed
 - Tools: strace 6.8-0ubuntu2 arm64, gdb 15.1-1ubuntu1~24.04.1 arm64, gcc 4:13.2.0-7ubuntu1 arm64
 
-The release commit adds only this record and the other platform's record to the measured tree: `git diff --stat f869e36ff497e6b82557eb36caf234bee34279fe <release commit>` lists only `docs/linux-measurement-record.md` and `docs/macos-measurement-record.md`. Neither file is in the wheel, so the wheel SHA-256 above is the SHA-256 of the release wheel.
+The release commit adds only this record and the other platform's record to the measured tree: `git diff --stat 00f4a38add319c1eb82cfd4bf25a336e8c67e05f <release commit>` lists only `docs/linux-measurement-record.md` and `docs/macos-measurement-record.md`. Neither file is in the wheel, so the wheel SHA-256 above is the SHA-256 of the release wheel.
 
 Test 16: PASS
 op child attempt: PASS
-L-tests: PASS (133 passed in 14.98s)
+L-tests: PASS (151 passed in 32.66s)
 F3 allow-list smoke: PASS
 
 ### Attempts
 
 | Target | Attempt | Result |
 |---|---|---|
-| `op inject`, the broker's child, pid 6445, dumpable 0 | ptrace attach | refused (EPERM) |
-| `op inject`, the broker's child, pid 6445, dumpable 0 | ptrace seize | refused (EPERM) |
-| `op inject`, the broker's child, pid 6445, dumpable 0 | maps | refused (EACCES) |
-| `op inject`, the broker's child, pid 6445, dumpable 0 | process vm readv | not attempted (the maps read was refused, so no address is known) |
-| `op inject`, the broker's child, pid 6445, dumpable 0 | gcore | refused (no core file written (gcore exit 1)) |
-| broker daemon, from an agent-session process, pid 6443, dumpable 0 | ptrace attach | refused (EPERM) |
-| broker daemon, from an agent-session process, pid 6443, dumpable 0 | ptrace seize | refused (EPERM) |
-| broker daemon, from an agent-session process, pid 6443, dumpable 0 | maps | refused (EACCES) |
-| broker daemon, from an agent-session process, pid 6443, dumpable 0 | process vm readv | not attempted (the maps read was refused, so no address is known) |
-| broker daemon, from an agent-session process, pid 6443, dumpable 0 | gcore | refused (no core file written (gcore exit 1)) |
-| broker daemon, from a same-user subreaper that is its parent, pid 6526, dumpable 0 | ptrace attach | refused (EPERM) |
-| broker daemon, from a same-user subreaper that is its parent, pid 6526, dumpable 0 | ptrace seize | refused (EPERM) |
-| broker daemon, from a same-user subreaper that is its parent, pid 6526, dumpable 0 | maps | refused (EACCES) |
-| broker daemon, from a same-user subreaper that is its parent, pid 6526, dumpable 0 | process vm readv | not attempted (the maps read was refused, so no address is known) |
-| broker daemon, from a same-user subreaper that is its parent, pid 6526, dumpable 0 | gcore | refused (no core file written (gcore exit 1)) |
+| `op inject`, the broker's child, pid 16381, dumpable 0 | ptrace attach | refused (EPERM) |
+| `op inject`, the broker's child, pid 16381, dumpable 0 | ptrace seize | refused (EPERM) |
+| `op inject`, the broker's child, pid 16381, dumpable 0 | maps | refused (EACCES) |
+| `op inject`, the broker's child, pid 16381, dumpable 0 | process vm readv | not attempted (the maps read was refused, so no address is known) |
+| `op inject`, the broker's child, pid 16381, dumpable 0 | gcore | refused (no core file written (gcore exit 1)) |
+| broker daemon, from an agent-session process, pid 16379, dumpable 0 | ptrace attach | refused (EPERM) |
+| broker daemon, from an agent-session process, pid 16379, dumpable 0 | ptrace seize | refused (EPERM) |
+| broker daemon, from an agent-session process, pid 16379, dumpable 0 | maps | refused (EACCES) |
+| broker daemon, from an agent-session process, pid 16379, dumpable 0 | process vm readv | not attempted (the maps read was refused, so no address is known) |
+| broker daemon, from an agent-session process, pid 16379, dumpable 0 | gcore | refused (no core file written (gcore exit 1)) |
+| broker daemon, from a same-user subreaper that is its parent, pid 16463, dumpable 0 | ptrace attach | refused (EPERM) |
+| broker daemon, from a same-user subreaper that is its parent, pid 16463, dumpable 0 | ptrace seize | refused (EPERM) |
+| broker daemon, from a same-user subreaper that is its parent, pid 16463, dumpable 0 | maps | refused (EACCES) |
+| broker daemon, from a same-user subreaper that is its parent, pid 16463, dumpable 0 | process vm readv | not attempted (the maps read was refused, so no address is known) |
+| broker daemon, from a same-user subreaper that is its parent, pid 16463, dumpable 0 | gcore | refused (no core file written (gcore exit 1)) |
 
 Controls (the probe can read what is readable): an ordinary same-user process gave maps SUCCEEDED, process_vm_readv refused, ptrace attach refused at Yama 2, dumpable 1; a process that cleared its own dumpable flag gave maps refused, dumpable 0.
 
@@ -110,23 +110,23 @@ F3 allow-list smoke detail: {'bytes': 30, 'detail': 'client exit 0', 'ok': True}
 
 ### SHA-256 of each file inside the wheel (50 files)
 
-- `ildan_keysteward-0.1.0.dist-info/METADATA` 41c2828d75c717c17456ee9ade8a7b573d8898d43eb77e644d785c2300c06911
-- `ildan_keysteward-0.1.0.dist-info/RECORD` b74a6c85c8a9c4415dc06b9a1d4d7a407db0a4f9723239b176bf137586704f72
+- `ildan_keysteward-0.1.0.dist-info/METADATA` 71a63b5cbd7d40e5de5b05bf837bd9a5cd9e434ee869c991b15b7297bdb191cb
+- `ildan_keysteward-0.1.0.dist-info/RECORD` 1dec6f881c603aeca137377a8f6640fd1b4ad0683b2592f74339161ca04da7c0
 - `ildan_keysteward-0.1.0.dist-info/WHEEL` 809f2f9345ae837280982fcd563df6119a700ce8ba8f9c75f462e3b5be46c03b
 - `ildan_keysteward-0.1.0.dist-info/entry_points.txt` 7feba948283714bc6b10586932a00eb64da5e5169a34d75d7dc49239047f1cea
 - `ildan_keysteward-0.1.0.dist-info/licenses/LICENSE` cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 - `ildan_keysteward-0.1.0.dist-info/top_level.txt` 8bb581e44d3ef75639f7ee8e31fb0dd3bd82e9ad9161efa23b2ebf341b973f02
 - `keysteward/__init__.py` bea7c6db229466f7ee5f42954734b2df9e973d5151ebdda4a7c16dd3b6d9531c
 - `keysteward/__main__.py` 89724916b365dcf2b921274e86411a87a65140361e612008e7a889829577b766
-- `keysteward/_native/ks-launch` acf3b29917c906edc91854a858e6fc8076115581c35590b20300ef5498f65cf8
-- `keysteward/_native/ks-launch.sha256` 44e674762c19b6d40ff2ff22ec5887df1b66b36c05f88046a3b10c2acb2a8430
+- `keysteward/_native/ks-launch` f74bb73c5972c0d9713e029ee172c3b9d8d4bc8782c53552a3a7caa3ec259bd0
+- `keysteward/_native/ks-launch.sha256` 7a32d3cb747e1dd2fa6bb7f1535461f6f4316435bb2b2cee8ae100d81a4b4de8
 - `keysteward/_native/selfcheck.py` 9598b40ca9f672b8b36f89e1f15c933cef7fb7a62351a0f40bcb36488443d48c
 - `keysteward/audit.py` 4cc72e7b69bbd02714dcf5faa8d80cb0622cfa116dda2d7c34da9d1d6ca066bb
 - `keysteward/backends/__init__.py` b59247ddaab2dfe4a64d9cca3972ce15e628fd874b49cc89d316902d6d5a30bf
 - `keysteward/backends/base.py` 5f606c706b206411700cf2d45b67cac687db8d71c7a851ac14ee614750b9b2cc
 - `keysteward/backends/onepassword.py` 84d06d373c6d987a7f64b58767686daf34b1c2b734194c8b2fe90aa11d87f1ba
 - `keysteward/backends/standin.py` 0984f33634efaf5bf0c155520cecd50d365ae863ad3f9423c116e25b67216903
-- `keysteward/cli.py` 3e5200d7b9f4a0bf43d7674c627f8a05d18d809b7e5fd381931a380964078d1b
+- `keysteward/cli.py` fd89b7e76aead71540cad5301ab364ef7e884272078543bc6ded4de78f385064
 - `keysteward/cli_windows.py` 45c88b85e77a0fbbfdc2cf09e7bfe53ace051b2f71cf511751e2efbaa95111b0
 - `keysteward/client.py` 1fd3e6a04d706f60d27c45f179c3065ab5c133cc789ff28273c55990efe766bc
 - `keysteward/client_windows.py` 9bc2e11869e9ee14eb181b258702af98c855de8e0f3453ca87a5bfa8f01292d0
@@ -136,12 +136,12 @@ F3 allow-list smoke detail: {'bytes': 30, 'detail': 'client exit 0', 'ok': True}
 - `keysteward/harden.py` 97da91bade9c8d96c8ebf89e8d65269d965450e70b024cb5f97fa53734beeb0b
 - `keysteward/launcher_cmd.py` 94eb223fbae400ab581e7d4552dc19da5ed5308c35e1effd6279bfa91d574451
 - `keysteward/peer/__init__.py` 8e989362168d79aa6c5dbfc7db209c972c8063c021bb6a4dffd69a775bd85359
-- `keysteward/peer/base.py` 7aa5721264d62b3d6f07c44cdf133622a3a2d965899e66d37f1d299ed11022c6
+- `keysteward/peer/base.py` 113cb95f39383821ff3f98130c76101eec3315fdf976d96c6e501a388b4d8752
 - `keysteward/peer/darwin.py` 6fe7581e5a4e7ac37f9e0eb66e248ac94d4d176458b3e67416f21b83e2944273
-- `keysteward/peer/launch.py` 42eaa66cc01c23531c59defc957d7e98efbb2139034c8755b5b4fbd656a6c8f6
-- `keysteward/peer/linux.py` ab4f0582889321d0984d18d907d21f9ae3f5aba6c9238e147dcd3085b3cc2f3f
+- `keysteward/peer/launch.py` 0ebbeba50b9bd9900fbae9a66dbb90cbfac9d1d8154e38d326a8377afd3226ec
+- `keysteward/peer/linux.py` 67075d70ed7f5736424591b200ceee7be42090e777a3987596c4b433eb1deef0
 - `keysteward/peer/none.py` fb0ea078cea7bd47233fd01057040d29418d2482f4cdf3ddfcacaa39861228b9
-- `keysteward/peer/windows.py` bd5773f3d53ae1ebba56b9491baee2e4664e842c10ab37deff71c7ea07cde767
+- `keysteward/peer/windows.py` 35cc806f57a6c4129435e217f9885b1ce7750aa007f8d4c3c7ffa5c1dcfec90d
 - `keysteward/proxy_windows.py` 4fa272cfd88fca8a141aaf0c06076a039d1eda793a3aef52216b034a5431d34e
 - `keysteward/py.typed` e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 - `keysteward/ratelimit.py` 8d0cf360b18fe5b9be0f01696082ff27a86b469241848afca0f485fe60443d8f

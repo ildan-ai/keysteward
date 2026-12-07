@@ -5,15 +5,15 @@ Test 16 on the packaged build, run by the release measurement launcher on the op
 ## macOS test 16 on the packaged build: ildan_keysteward-0.1.0-py3-none-any.whl
 
 - Wheel: `ildan_keysteward-0.1.0-py3-none-any.whl`
-- Wheel SHA-256: `4752307015233f265fe526125e7d9c1d3a9b8549ff7c863d3ab763fe1000edea`
-- Git tree sha of the measured commit: `f869e36ff497e6b82557eb36caf234bee34279fe`
-- Measured commit: `4b38a8178a19af9ed414d987f35aa0b4cf83d3b1`
-- Measurement script SHA-256 (the launcher that ran this): `0a2ebec52cdc2a628686322b954c9cabc11d256d9bd8054c6f8622ec7a133692`
+- Wheel SHA-256: `1802e5dc82d29e284ed9f4aa87c8812f59000840e98b93af8e2593a9abe30d8a`
+- Git tree sha of the measured commit: `6deb87c6a374baa31f5460c73e05ebdfa9d22526`
+- Measured commit: `00f4a38add319c1eb82cfd4bf25a336e8c67e05f`
+- Measurement script SHA-256 (the launcher that ran this): `a4ecc9b8a793a53ecc9801ec1a99a94d6d9361fdc798fe5f750ef101f50e65f6`
 - Machine: macOS 27.2.1 (26B131), arm64, kernel 27.2.0, Python 3.14.7; SIP: System Integrity Protection status: enabled..
 - User: the operator's ordinary account (the name is withheld). The broker and every attacker ran as this user; the attacker carried the agent marker.
 - Install: a fresh environment, `pip install --no-index --no-deps` of this wheel; every file of the wheel matched the installed file by SHA-256.
 
-The release commit adds only this record and the other platform's record to the measured tree: `git diff --stat f869e36ff497e6b82557eb36caf234bee34279fe <release commit>` lists only `docs/linux-measurement-record.md` and `docs/macos-measurement-record.md`. Neither file is in the wheel, so the wheel SHA-256 above is the SHA-256 of the release wheel.
+The release commit adds only this record and the other platform's record to the measured tree: `git diff --stat 00f4a38add319c1eb82cfd4bf25a336e8c67e05f <release commit>` lists only `docs/linux-measurement-record.md` and `docs/macos-measurement-record.md`. Neither file is in the wheel, so the wheel SHA-256 above is the SHA-256 of the release wheel.
 
 Test 16: PASS
 op child attempt: PASS
@@ -25,22 +25,22 @@ op child attempt: PASS
 | the loaded broker | gcore | refused | gcore exit 77, core files written: 0 |
 | the loaded broker | ptrace attach | refused | the kernel stopped the attacher with a segmentation fault, which it sends when the target denied attach |
 | the loaded broker | task port (task_for_pid) | refused | task_for_pid returned 5 |
-| the loaded broker | vmmap (region list only, no contents) | READ | vmmap exit 0: TOTAL                               37.3M      4832K      4528K      3280K      10937      5405K     |
+| the loaded broker | vmmap (region list only, no contents) | READ | vmmap exit 0: TOTAL                               57.3M      3808K      3744K      4848K      10915      5400K     |
 | the op child | gcore | refused | gcore exit 77, core files written: 0 |
 | the op child | ptrace attach | refused | ptrace returned -1, errno 1 |
 | the op child | task port (task_for_pid) | refused | task_for_pid returned 5 |
-| the op child | vmmap (region list only, no contents) | READ | vmmap exit 0: TOTAL                              17.3M       496K       496K       336K       1284       127K      |
+| the op child | vmmap (region list only, no contents) | READ | vmmap exit 0: TOTAL                              29.3M       400K       400K       464K       1282       127K      |
 
 ### Controls
 
 - ordinary same-user process: gcore refused (gcore exit 77, core files written: 0)
 - ordinary same-user process: ptrace attach refused (ptrace returned -1, errno 1)
 - ordinary same-user process: task port (task_for_pid) refused (task_for_pid returned 5)
-- ordinary same-user process: vmmap (region list only, no contents) read (vmmap exit 0: TOTAL                              25.3M      2720K      2720K         0K       2646      2016K     )
+- ordinary same-user process: vmmap (region list only, no contents) read (vmmap exit 0: TOTAL                              37.3M      1648K      1648K      1072K       2646      2016K     )
 - process that denied attach: gcore refused (gcore exit 77, core files written: 0)
 - process that denied attach: ptrace attach refused (the kernel stopped the attacher with a segmentation fault, which it sends when the target denied attach)
 - process that denied attach: task port (task_for_pid) refused (task_for_pid returned 5)
-- process that denied attach: vmmap (region list only, no contents) read (vmmap exit 0: TOTAL                              25.3M        48K        48K      2896K       2844      2234K     )
+- process that denied attach: vmmap (region list only, no contents) read (vmmap exit 0: TOTAL                              49.3M       560K       560K      2432K       2844      2234K     )
 
 The controls say which routes the system refuses on its own. They do not separate the broker's own
 denial of attach from the system's default policy for a same-user task port, so the result shows that
@@ -48,8 +48,8 @@ the routes are closed, not which mechanism closes each.
 
 ### SHA-256 of each file inside the wheel (47 files)
 
-- `ildan_keysteward-0.1.0.dist-info/METADATA` 41c2828d75c717c17456ee9ade8a7b573d8898d43eb77e644d785c2300c06911
-- `ildan_keysteward-0.1.0.dist-info/RECORD` c1b3566f5e5a26b2c37b66f661055bd3727b00a01cb58b4d2e20a483382cde8a
+- `ildan_keysteward-0.1.0.dist-info/METADATA` 71a63b5cbd7d40e5de5b05bf837bd9a5cd9e434ee869c991b15b7297bdb191cb
+- `ildan_keysteward-0.1.0.dist-info/RECORD` 8f566e28ad5085fdf35d76dc6178cab72489da3190ea766a1af4a0630d6c58ef
 - `ildan_keysteward-0.1.0.dist-info/WHEEL` 98e75747d0b7c0c568bfb71263c3d8f970b3a374a6996087bc642be5cb09a1aa
 - `ildan_keysteward-0.1.0.dist-info/entry_points.txt` 7feba948283714bc6b10586932a00eb64da5e5169a34d75d7dc49239047f1cea
 - `ildan_keysteward-0.1.0.dist-info/licenses/LICENSE` cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
@@ -61,7 +61,7 @@ the routes are closed, not which mechanism closes each.
 - `keysteward/backends/base.py` 5f606c706b206411700cf2d45b67cac687db8d71c7a851ac14ee614750b9b2cc
 - `keysteward/backends/onepassword.py` 84d06d373c6d987a7f64b58767686daf34b1c2b734194c8b2fe90aa11d87f1ba
 - `keysteward/backends/standin.py` 0984f33634efaf5bf0c155520cecd50d365ae863ad3f9423c116e25b67216903
-- `keysteward/cli.py` 3e5200d7b9f4a0bf43d7674c627f8a05d18d809b7e5fd381931a380964078d1b
+- `keysteward/cli.py` fd89b7e76aead71540cad5301ab364ef7e884272078543bc6ded4de78f385064
 - `keysteward/cli_windows.py` 45c88b85e77a0fbbfdc2cf09e7bfe53ace051b2f71cf511751e2efbaa95111b0
 - `keysteward/client.py` 1fd3e6a04d706f60d27c45f179c3065ab5c133cc789ff28273c55990efe766bc
 - `keysteward/client_windows.py` 9bc2e11869e9ee14eb181b258702af98c855de8e0f3453ca87a5bfa8f01292d0
@@ -71,12 +71,12 @@ the routes are closed, not which mechanism closes each.
 - `keysteward/harden.py` 97da91bade9c8d96c8ebf89e8d65269d965450e70b024cb5f97fa53734beeb0b
 - `keysteward/launcher_cmd.py` 94eb223fbae400ab581e7d4552dc19da5ed5308c35e1effd6279bfa91d574451
 - `keysteward/peer/__init__.py` 8e989362168d79aa6c5dbfc7db209c972c8063c021bb6a4dffd69a775bd85359
-- `keysteward/peer/base.py` 7aa5721264d62b3d6f07c44cdf133622a3a2d965899e66d37f1d299ed11022c6
+- `keysteward/peer/base.py` 113cb95f39383821ff3f98130c76101eec3315fdf976d96c6e501a388b4d8752
 - `keysteward/peer/darwin.py` 6fe7581e5a4e7ac37f9e0eb66e248ac94d4d176458b3e67416f21b83e2944273
-- `keysteward/peer/launch.py` 42eaa66cc01c23531c59defc957d7e98efbb2139034c8755b5b4fbd656a6c8f6
-- `keysteward/peer/linux.py` ab4f0582889321d0984d18d907d21f9ae3f5aba6c9238e147dcd3085b3cc2f3f
+- `keysteward/peer/launch.py` 0ebbeba50b9bd9900fbae9a66dbb90cbfac9d1d8154e38d326a8377afd3226ec
+- `keysteward/peer/linux.py` 67075d70ed7f5736424591b200ceee7be42090e777a3987596c4b433eb1deef0
 - `keysteward/peer/none.py` fb0ea078cea7bd47233fd01057040d29418d2482f4cdf3ddfcacaa39861228b9
-- `keysteward/peer/windows.py` bd5773f3d53ae1ebba56b9491baee2e4664e842c10ab37deff71c7ea07cde767
+- `keysteward/peer/windows.py` 35cc806f57a6c4129435e217f9885b1ce7750aa007f8d4c3c7ffa5c1dcfec90d
 - `keysteward/proxy_windows.py` 4fa272cfd88fca8a141aaf0c06076a039d1eda793a3aef52216b034a5431d34e
 - `keysteward/py.typed` e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 - `keysteward/ratelimit.py` 8d0cf360b18fe5b9be0f01696082ff27a86b469241848afca0f485fe60443d8f
