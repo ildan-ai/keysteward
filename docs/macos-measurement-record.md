@@ -13,7 +13,7 @@ Test 16 on the packaged build, run by the release measurement launcher on the op
 - User: the operator's ordinary account (the name is withheld). The broker and every attacker ran as this user; the attacker carried the agent marker.
 - Install: a fresh environment, `pip install --no-index --no-deps` of this wheel; every file of the wheel matched the installed file by SHA-256.
 
-The release commit adds only this record and the other platform's record to the measured tree: `git diff --stat 00f4a38add319c1eb82cfd4bf25a336e8c67e05f <release commit>` lists only `docs/linux-measurement-record.md` and `docs/macos-measurement-record.md`. Neither file is in the wheel, so the wheel SHA-256 above is the SHA-256 of the release wheel.
+The release commit adds to the measured tree only this record, the other platform's record, and a CI change that builds the aarch64 launcher on a hosted arm64 runner: `git diff --stat 00f4a38add319c1eb82cfd4bf25a336e8c67e05f <release commit>` lists only `docs/linux-measurement-record.md`, `docs/macos-measurement-record.md`, `.github/workflows/release.yml` and `tests/test_registry_release.py`. None of these files is in a wheel or the sdist, so the wheel SHA-256 above is the SHA-256 of the release wheel.
 
 Test 16: PASS
 op child attempt: PASS

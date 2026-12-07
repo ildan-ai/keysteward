@@ -89,7 +89,9 @@ jobs:
     # image pinned by digest. launcher-verify fails unless they agree byte for byte.
     # That shows the build is deterministic for this toolchain; it does not show that
     # a stranger on another toolchain reproduces it, and the README says so.
-    runs-on: ubuntu-latest
+    # Each architecture builds on a hosted runner of that architecture, so no emulator
+    # is installed: the runner image's apt repository once stopped carrying it.
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     strategy:
       fail-fast: true
       matrix:
@@ -100,11 +102,6 @@ jobs:
       ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Register the emulator for the arm64 build
-        if: matrix.arch == 'aarch64'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-user-static
       - name: Build the static launcher in the pinned image
         run: |
           platform=linux/amd64
