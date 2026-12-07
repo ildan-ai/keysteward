@@ -151,6 +151,8 @@ class ProcInfo:
     held: Optional[HeldFile] = None
     cwd: Optional[str] = None
     namespaces: Optional[Tuple[str, str]] = None
+    # Linux only: the pids of every child of every task, or None when the kernel gives no list.
+    children: Optional[FrozenSet[int]] = None
 
 
 class Inspector(Protocol):

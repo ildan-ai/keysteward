@@ -200,6 +200,47 @@ def test_a_launcher_that_is_itself_the_peer_has_no_interpreter_below_it(machine)
     assert verdict_of(machine, 30).why == "interpreter"
 
 
+# -------- L9b: the launcher's only child is the process below it --------
+
+
+def test_a_launcher_with_a_second_child_is_refused(machine):
+    """A child that was forked before the launcher took over its parent's pid."""
+    machine.honest_chain(launcher_children=(20, 99))
+    verdict = verdict_of(machine)
+    assert verdict.tool is None and verdict.why == "launcher-disagreement"
+
+
+def test_a_launcher_whose_only_child_is_not_the_process_below_is_refused(machine):
+    machine.honest_chain(launcher_children=(99,))
+    verdict = verdict_of(machine)
+    assert verdict.tool is None and verdict.why == "launcher-disagreement"
+
+
+def test_a_launcher_whose_children_cannot_be_read_is_refused(machine):
+    """A kernel built without CONFIG_PROC_CHILDREN has no such file: fail closed."""
+    machine.honest_chain(launcher_children=None)
+    verdict = verdict_of(machine)
+    assert verdict.tool is None and verdict.why == "unreadable"
+
+
+def test_the_children_of_every_task_are_read(machine):
+    machine.honest_chain(launcher_children=(20,))
+    other = machine.proc / "30" / "task" / "31"
+    other.mkdir()
+    (other / "children").write_text("99 ")
+    assert verdict_of(machine).why == "launcher-disagreement"
+
+
+def test_a_native_launch_with_a_second_child_is_refused(machine):
+    machine.native_chain(launcher_children=(20, 99))
+    assert verdict_of(machine).why == "launcher-disagreement"
+
+
+def test_a_native_launch_with_only_the_tool_below_is_matched(machine):
+    machine.native_chain()
+    assert verdict_of(machine).tool == "native-tool"
+
+
 # -------- L10: the matched launcher is read again --------
 
 
@@ -319,6 +360,7 @@ def test_the_known_chains_are_inside_the_depth(machine):
         exe=machine.launcher,
         argv=(str(machine.launcher), str(machine.script)),
         held=machine.script,
+        children=(20,),
     )
     assert verdict_of(machine).tool == "tool"
 

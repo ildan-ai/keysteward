@@ -7,7 +7,7 @@ import signal
 import socket
 import struct
 import threading
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
 from keysteward.peer.base import FileId, HeldFile, ProcInfo, WalkRules
 from keysteward.peer.launch import SCRIPT_FD, LauncherPin, LauncherRules, RefuseRules
@@ -181,6 +181,7 @@ class LinuxInspector:
             held=_held_file(folder, SCRIPT_FD),
             cwd=_link(folder, "cwd"),
             namespaces=_namespaces(folder),
+            children=_children(folder),
         )
 
 
@@ -204,6 +205,25 @@ def _held_file(folder: str, fd: int) -> Optional[HeldFile]:
     name = os.path.join("fd", str(fd))
     ident, path = _file_id(os.path.join(folder, name)), _link(folder, name)
     return HeldFile(ident, path) if ident is not None and path is not None else None
+
+
+def _children(folder: str) -> Optional[FrozenSet[int]]:
+    """Every child of every task of the process, or None when it cannot be listed.
+
+    The file exists only on a kernel built with CONFIG_PROC_CHILDREN, and a missing
+    or unreadable one must read as unknown, never as no children.
+    """
+    found: Set[int] = set()
+    try:
+        tasks = os.listdir(os.path.join(folder, "task"))
+        if not tasks:
+            return None
+        for task in tasks:
+            with open(os.path.join(folder, "task", task, "children")) as fh:
+                found.update(int(pid) for pid in fh.read().split())
+    except (OSError, ValueError):
+        return None
+    return frozenset(found)
 
 
 def _namespaces(folder: str) -> Optional[Tuple[str, str]]:

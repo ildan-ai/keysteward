@@ -1017,6 +1017,8 @@ KNOWN_FILE_CALLS = {
     "rotating_log: os.rename(self._path)",
     "linux: open(os.path.join(folder, name))",
     "linux: open(os.path.join(folder, 'stat'))",
+    # The launcher's children, so a child forked before the launcher started is refused.
+    "linux: open(os.path.join(folder, 'task', task, 'children'))",
     # The launcher: its digest, its interpreter's first bytes, a read of the Yama
     # level, a mode set on its own file, and the two links `launcher install` makes.
     "launch: open(os.path.join(folder, DIGEST_FILE))",
