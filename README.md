@@ -1,5 +1,9 @@
 # keysteward
 
+[![CI](https://github.com/ildan-ai/keysteward/actions/workflows/ci.yml/badge.svg)](https://github.com/ildan-ai/keysteward/actions/workflows/ci.yml) [![PyPI version](https://img.shields.io/pypi/v/ildan-keysteward)](https://pypi.org/project/ildan-keysteward/) [![Python versions](https://img.shields.io/pypi/pyversions/ildan-keysteward)](https://pypi.org/project/ildan-keysteward/) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](./LICENSE)
+
+Docs: [PyPI](https://pypi.org/project/ildan-keysteward/) | [Quickstart](./docs/quickstart.md) | [Threat model](./docs/threat-model.md) | [CHANGELOG](./CHANGELOG.md) | [Security](./SECURITY.md) | [Contributing](./CONTRIBUTING.md)
+
 keysteward is a small local daemon that holds named secrets in memory and hands each one only to a program you listed. It reads the secrets from your password manager once, after one human approval, keeps them in process memory only, and stops itself at an hour cap. The first backend is 1Password.
 
 Status: 0.1.0, the first release. macOS and Linux serve. Windows does not serve in this release. The Linux layer was measured on a real Ubuntu 24.04 machine (`docs/linux-measurement-record.md`). It needs Yama `ptrace_scope` 2 and an `op` that is root-owned under root-owned folders, as 1Password's Ubuntu package installs it; a machine that does not match is refused with its reason. On Linux every listed program, a native executable included, is matched only when it was started through a small native launcher (a Python tool names it on its first line, a native program is run as `ks-launch /path/to/program`; see the quickstart); a pure wheel has no launcher and serves nobody on Linux.
