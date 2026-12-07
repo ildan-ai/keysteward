@@ -26,9 +26,7 @@ jobs:
         run: |
           python -m pip install --upgrade 'pip==26.3'
           pip install -c constraints-dev.txt -e '.[dev]'
-      - run: ruff check .
-      - run: ruff format --check .
-      - run: mypy
+      - run: bin/static-checks
 
   package-version-check:
     name: Version consistency
