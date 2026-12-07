@@ -311,6 +311,18 @@ def test_publish_waits_for_a_fresh_install_of_every_assembled_wheel():
     assert "tools/check_fresh_wheel.py" in run_text("fresh-wheels")
 
 
+def test_each_launcher_is_built_on_a_runner_of_its_own_architecture():
+    # The aarch64 launcher once ran under an emulator installed from the runner's apt
+    # repository; a runner image without that package then failed the release before
+    # anything was built. A hosted runner of each architecture needs no emulator.
+    job = WORKFLOW["jobs"]["launcher-build"]
+    assert job["runs-on"] == (
+        "${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}"
+    )
+    assert "qemu" not in run_text("launcher-build")
+    assert "apt-get" not in run_text("launcher-build")
+
+
 def test_the_github_release_waits_for_the_registry_check():
     needs: Optional[object] = WORKFLOW["jobs"]["github-release"]["needs"]
     assert isinstance(needs, list) and "verify-registry" in needs
