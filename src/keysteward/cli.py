@@ -17,6 +17,7 @@ import sys
 import time
 from typing import Dict, List, Mapping, Optional, Sequence
 
+from keysteward.peer.base import LIBC_MODULE_NAMES
 from keysteward.rotating_log import open_log_fd
 
 HINT = "key broker is not running; start it in a terminal with key-broker-start"
@@ -313,8 +314,6 @@ def _running_broker_pid() -> Optional[int]:
 # Loader variables name code to load into a process before its first line runs.
 # The daemon holds every key and has no use for them, and -I does not cover them.
 LOADER_PREFIXES = ("LD_", "DYLD_")
-# The C library loads converter and locale code from the folders these name.
-LIBC_MODULE_NAMES = frozenset({"GCONV_PATH", "LOCPATH", "NLSPATH"})
 
 
 def daemon_environment(environ: Mapping[str, str], ready_fd: str) -> Dict[str, str]:

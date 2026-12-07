@@ -218,6 +218,14 @@ def test_the_daemon_is_not_given_a_variable_that_names_libc_modules(name):
     assert env["KEY_BROKER_READY_FD"] == "9"
 
 
+def test_the_daemon_and_the_peer_check_share_one_libc_module_list():
+    from keysteward.peer import base as pbase
+
+    assert cli.LIBC_MODULE_NAMES is pbase.LIBC_MODULE_NAMES
+    assert cli.LIBC_MODULE_NAMES == {"GCONV_PATH", "LOCPATH", "NLSPATH"}
+    assert pbase.INJECTION_ENV >= cli.LIBC_MODULE_NAMES
+
+
 def test_the_start_path_creates_the_log_owner_only(tmp_path, umask_022, monkeypatch):
     log = tmp_path / "broker.log"
     seen = []
