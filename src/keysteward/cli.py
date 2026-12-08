@@ -34,7 +34,8 @@ HELP = (
     "  start   start the daemon in the background (run it in a plain terminal)\n"
     "  stop    stop the daemon this start recorded\n"
     "  status  report whether the daemon is alive and inside its cap\n"
-    "  get     print one secret to a pipe, for a listed program"
+    "  get     print one secret to a pipe, for a listed program\n"
+    "  request  send one proxied request (body on standard input; --header NAME:VALUE)"
 )
 LINUX_HELP = (
     "\n  launcher  install or check the launcher that a tool's first line names"
@@ -589,7 +590,10 @@ def _budget_line(data: Dict[str, object], services: List[str]) -> str:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    usage = "usage: keysteward {start|stop|status|get <SERVICE>}"
+    usage = (
+        "usage: keysteward {start|stop|status|get <SERVICE>|"
+        "request <SERVICE> <METHOD> <PATH>}"
+    )
     from keysteward import config as cfg
 
     windows = cfg.PLATFORM == "win32"
@@ -614,6 +618,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         from keysteward.launcher_cmd import run as launcher
 
         return launcher(rest)
+    if verb == "request" and not windows:
+        from keysteward.client_request import main as request_main
+
+        return request_main(rest, prog="keysteward request")
     if windows:
         handled = cli_windows.run(verb, rest)
         if handled is not None:

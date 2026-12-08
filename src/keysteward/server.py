@@ -10,6 +10,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
+from keysteward import proxy as px
 from keysteward.errors import BrokerError
 from keysteward.peer.base import PeerVerifier
 from keysteward.ratelimit import HOUR_CEILING, SERVICE_MINUTE_CEILING, RateLimiter
@@ -18,6 +19,11 @@ from keysteward.table import KeyTable
 HEARTBEAT_SECONDS = 30
 POLL_SECONDS = 0.25
 REQUEST_TIMEOUT_SECONDS = 5
+
+# A refusal drain runs to the client's end of input, bounded in time; long
+# enough that a client still sending a several-megabyte body can finish and
+# still read the answer.
+DRAIN_SECONDS = 2.0
 MAX_REQUEST_BYTES = 512
 # Refused requests that are audited line by line; the rest are answered, not logged.
 REFUSALS_PER_MINUTE = 30
@@ -37,6 +43,25 @@ CODES = (
 )
 
 
+class SocketEndpoint:
+    """The accepted socket as a proxy Source and Sink.
+
+    Every read or write sets the socket timeout for the call, so the caller
+    fixes one deadline per chunk rather than per connection.
+    """
+
+    def __init__(self, conn: socket.socket) -> None:
+        self._conn = conn
+
+    def read(self, size: int, timeout: float) -> bytes:
+        self._conn.settimeout(timeout)
+        return self._conn.recv(size)
+
+    def write(self, data: bytes, timeout: float) -> None:
+        self._conn.settimeout(timeout)
+        self._conn.sendall(data)
+
+
 class Server:
     """The socket, the table and the per-request decision."""
 
@@ -53,6 +78,9 @@ class Server:
         elapsed: Callable[[], float],
         max_seconds: float,
         limiter: Optional[RateLimiter] = None,
+        proxy_factory: Optional[
+            Callable[[Callable[[str], None]], px.ProxyHandler]
+        ] = None,
     ) -> None:
         self._table = table
         self._verifier = verifier
@@ -85,6 +113,20 @@ class Server:
         self._listener: Optional[socket.socket] = None
         self._accepter: Optional[threading.Thread] = None
         self._handlers: List[threading.Thread] = []
+        # The proxy handler is built once, with the server's own audit writer, so
+        # its lines pass the same refusal bounds as the get path.
+        self._proxy: Optional[px.ProxyHandler] = (
+            proxy_factory(self._handler_log) if proxy_factory is not None else None
+        )
+
+    def _handler_log(self, line: str) -> None:
+        """Audit a proxy handler line under the refusal bounds of the get path."""
+        mark = line.rfind(" result=")
+        token = line[mark + len(" result=") :].split(" ", 1)[0] if mark >= 0 else ""
+        if token in REFUSAL_CODES and not self._refusals.admit("refusal"):
+            self._note_suppressed()
+            return
+        self._log(line)
 
     def acquire(self) -> None:
         """Takes the private directory and the start lock, before any key read."""
@@ -183,17 +225,183 @@ class Server:
             thread = threading.Thread(target=self._serve, args=(conn,), daemon=True)
             with self._lock:
                 self._handlers = [h for h in self._handlers if h.is_alive()]
-                if len(self._handlers) >= MAX_CONCURRENT_HANDLERS:
-                    # Past the bound the connection is dropped unread: a flood of
-                    # idle connections must not grow threads without limit.
-                    conn.close()
-                    continue
-                self._handlers.append(thread)
+                over = len(self._handlers) >= MAX_CONCURRENT_HANDLERS
+                if not over:
+                    self._handlers.append(thread)
+            if over:
+                # Past the bound the connection is dropped unread: a flood of
+                # idle connections must not grow threads without limit. The
+                # drop is audited under the refusal bound so a flood cannot
+                # fill the log; the audit is done outside the lock.
+                if self._refusals.admit("refusal"):
+                    self._audit("-", 0, "none", "limit", "why=handlers")
+                else:
+                    self._note_suppressed()
+                conn.close()
+                continue
             thread.start()
 
     def _serve(self, conn: socket.socket) -> None:
         try:
-            service, code, pid, tool, value, field = self._decide(conn)
+            # One buffered stream over the socket: bytes read past the first line
+            # stay for the body, so a v2 request never loses a buffered byte.
+            stream = px.Stream(SocketEndpoint(conn))
+            try:
+                line = stream.read_line(px.MAX_HEADER_LINE, REQUEST_TIMEOUT_SECONDS)
+            except px.Malformed:
+                # No line feed, too long or too slow: the same answer for both
+                # shapes, audited as the get path audits its malformed reads.
+                self._refuse(conn, "-", 0, "none", "malformed")
+                return
+            if self._is_v2(line):
+                if self._proxy is None:
+                    # Without a proxy the daemon serves 0.1 only: malformed, as it
+                    # answers any line it does not know.
+                    self._refuse(conn, "-", 0, "none", "malformed")
+                    return
+                self._serve_request(conn, stream, line)
+                return
+            self._serve_get(conn, line)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _is_v2(line: bytes) -> bool:
+        """Whether the line asks for a v2 proxy request."""
+        try:
+            parsed = json.loads(line)
+        except (ValueError, RecursionError):
+            return False
+        return (
+            isinstance(parsed, dict)
+            and type(parsed.get("v")) is int
+            and parsed["v"] == 2
+            and parsed.get("op") == "request"
+        )
+
+    def _refuse(
+        self,
+        conn: socket.socket,
+        service: str,
+        pid: int,
+        tool: str,
+        code: str,
+        field: Optional[str] = None,
+        reason: Optional[str] = None,
+    ) -> None:
+        """Sends a refusal answer under the refusal bounds, then drains."""
+        reply: Dict[str, object] = {"ok": False, "code": code}
+        if reason is not None:
+            reply["reason"] = reason
+        if code in REFUSAL_CODES and not self._refusals.admit("refusal"):
+            # A flood of bad requests is answered, but neither audited line by
+            # line nor allowed to fill the log; one summary line says so.
+            reply["code"] = "rate-limited"
+            self._note_suppressed()
+        else:
+            self._audit(service, pid, tool, code, field)
+        try:
+            SocketEndpoint(conn).write(
+                json.dumps(reply).encode() + b"\n", px.WRITE_SECONDS
+            )
+        except OSError:
+            return
+        limit = (
+            self._proxy.limits.request_bytes + px.MAX_HEADER_LINE
+            if self._proxy is not None
+            else px.MAX_HEADER_LINE
+        )
+        self._drain_after_refusal(conn, limit)
+
+    @staticmethod
+    def _drain_after_refusal(conn: socket.socket, limit: int) -> None:
+        """Half-closes and drains to end of input, so the answer stays readable.
+
+        A Unix socket resets its peer when it closes with unread input, so a
+        client still sending a body larger than the old fixed cap would lose
+        the refusal answer; the drain runs to the client's end of input,
+        bounded by the protocol's own byte bound and by DRAIN_SECONDS.
+        """
+        try:
+            conn.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+        deadline = time.monotonic() + DRAIN_SECONDS
+        drained = 0
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0 or drained >= limit:
+                return
+            conn.settimeout(remaining)
+            try:
+                chunk = conn.recv(65536)
+            except OSError:
+                return
+            if not chunk:
+                return
+            drained += len(chunk)
+
+    def _serve_request(
+        self, conn: socket.socket, stream: px.Stream, line: bytes
+    ) -> None:
+        """The v2 proxy request: every refusal before any upstream connection."""
+        assert self._proxy is not None
+        handler = self._proxy
+        try:
+            header = px.parse_request_header(line, handler.limits, version=2)
+        except px.Malformed:
+            self._refuse(conn, "-", 0, "none", "malformed")
+            return
+        verdict = self._verifier.verify(conn)
+        tool = verdict.tool or "none"
+        if not verdict.allowed:
+            why = f"why={verdict.why}" if verdict.why is not None else None
+            self._refuse(conn, header.service, verdict.pid, tool, "peer-refused", why)
+            return
+        service = header.service
+        if service not in self._services:
+            self._refuse(conn, service, verdict.pid, tool, "unknown-service")
+            return
+        if self._stopping or self._elapsed() >= self._max_seconds:
+            self._refuse(conn, service, verdict.pid, tool, "expired")
+            return
+        # The scope is judged only for an allowed peer, so an unlisted process
+        # learns nothing about which services are get and which are proxy.
+        if service not in self._scopes.get(tool, frozenset()):
+            self._refuse(conn, service, verdict.pid, tool, "peer-refused", "why=scope")
+            return
+        if service in self._get_services:
+            self._refuse(
+                conn,
+                service,
+                verdict.pid,
+                tool,
+                "unknown-service",
+                reason=f"{service} is a get service; ask with get",
+            )
+            return
+        try:
+            handler.handle(
+                header,
+                stream,
+                SocketEndpoint(conn),
+                tool=tool,
+                pid=verdict.pid,
+                still_open=lambda: (
+                    not self._stopping and self._elapsed() < self._max_seconds
+                ),
+            )
+        except OSError:
+            pass
+        except Exception as exc:
+            # Never the message: no value can ride in an exception text.
+            self._log(f"key-broker: internal error in a request ({type(exc).__name__})")
+
+    def _serve_get(self, conn: socket.socket, line: bytes) -> None:
+        try:
+            service, code, pid, tool, value, field = self._decide(conn, line)
             if (
                 value is None
                 and code in REFUSAL_CODES
@@ -249,14 +457,14 @@ class Server:
             pass
 
     def _decide(
-        self, conn: socket.socket
+        self, conn: socket.socket, line: bytes
     ) -> Tuple[str, str, int, str, Optional[str], Optional[str]]:
         """(service, code, peer pid, tool matched, value, audit field).
 
         The value only on success. The field is `limit=<bound>` for a read-limiter
         refusal and `why=<reason>` for a peer refusal that names one (Linux).
         """
-        service = self._parse(conn)
+        service = self._parse_line(line)
         if service is None:
             return "-", "malformed", 0, "none", None, None
         if service not in self._services:
@@ -285,29 +493,17 @@ class Server:
             return service, "not-loaded", verdict.pid, tool, None, None
         return service, "ok", verdict.pid, tool, value, None
 
-    def _parse(self, conn: socket.socket) -> Optional[str]:
-        """The requested service name, or None for anything but the one shape."""
-        # One deadline for the whole request, so dribbled bytes cannot hold a handler.
-        deadline = time.monotonic() + REQUEST_TIMEOUT_SECONDS
-        data = b""
-        try:
-            while b"\n" not in data and len(data) <= MAX_REQUEST_BYTES:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    return None
-                conn.settimeout(left)
-                chunk = conn.recv(MAX_REQUEST_BYTES + 1 - len(data))
-                if not chunk:
-                    break
-                data += chunk
-        except OSError:
-            return None
-        line = data.split(b"\n", 1)[0]
-        if len(data) > MAX_REQUEST_BYTES or b"\n" not in data:
+    def _parse_line(self, line: bytes) -> Optional[str]:
+        """The requested service name, or None for anything but the one shape.
+
+        The line is already read and terminated by the caller; only
+        the 0.1 bound (line plus its line feed) and the shape are judged here.
+        """
+        if len(line) + 1 > MAX_REQUEST_BYTES:
             return None
         try:
             request = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
         if (
             not isinstance(request, dict)

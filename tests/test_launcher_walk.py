@@ -537,7 +537,9 @@ def test_a_linux_peer_refusal_audits_its_reason_and_nothing_else(machine, short_
         rig.lines.clear()
         verdict = rig.server._verifier.verify(Conn(10))
         assert verdict.why == "namespace"
-        service, code, pid, tool, value, field = rig.server._decide(_ReplyConn(10))
+        service, code, pid, tool, value, field = rig.server._decide(
+            _ReplyConn(10), b'{"v": 1, "service": "ALPHA_API_KEY"}'
+        )
         assert (code, field) == ("peer-refused", "why=namespace")
         rig.server._audit(service, pid, tool, code, field)
         line = rig.lines[-1]
@@ -587,7 +589,9 @@ def test_a_macos_refusal_audit_line_is_unchanged(short_dir):
         name="audit-mac",
     )
     try:
-        _, code, _, _, _, field = rig.server._decide(_ReplyConn(10))
+        _, code, _, _, _, field = rig.server._decide(
+            _ReplyConn(10), b'{"v": 1, "service": "ALPHA_API_KEY"}'
+        )
         assert (code, field) == ("peer-refused", None)
     finally:
         rig.server.stop()
