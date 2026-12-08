@@ -1,6 +1,6 @@
 # Quickstart
 
-This walks through install, a config with generic names, a rehearsal run that reads nothing from your password manager, and a real run. The commands are the same on macOS and Linux. Windows does not serve in 0.1.0; see the README. On Linux the start needs Yama `ptrace_scope` 2 (`sysctl kernel.yama.ptrace_scope`) and refuses with its reason when it is lower.
+This walks through install, a config with generic names, a rehearsal run that reads nothing from your password manager, and a real run. The commands are the same on macOS and Linux. Windows does not serve in 0.2.0; see the README. On Linux the start needs kernel 6.5 or later (for `SO_PEERPIDFD`) and Yama `ptrace_scope` 2 (`sysctl kernel.yama.ptrace_scope`); an older kernel is refused with its reason, which names the version it found.
 
 ## 1. Install
 
@@ -42,15 +42,16 @@ The default path is `~/.config/key-broker/config.toml`. Override it with `KEY_BR
 ```toml
 # The secrets to serve. Each is one item in your vault, named exactly like the
 # service, with a field called credential.
-services = ["EXAMPLE_API_KEY"]
+services = ["EXAMPLE_API_KEY", "EXAMPLE_TOOL_KEY"]
 
-# Optional. The vault name; the default is Private.
+# Keep these services in one dedicated vault used for nothing else; see below.
 vault = "Example"
 
 # Optional. The 1Password account, as `op --account` takes it.
 account = "example.1password.com"
 
-# Optional. At most 14. The daemon stops itself at this cap.
+# Optional. The default and the ceiling are 14 hours; any lower number
+# shortens the window.
 max_hours = 8
 
 # Optional. Key reads allowed in the last hour, across all services. Whole number
@@ -61,10 +62,19 @@ max_reads_per_hour = 600
 # from 1 to 30; the default is 12.
 max_reads_per_service_per_minute = 12
 
+# The services whose key a listed program may hold, because the program has to
+# hold the value (it puts it in a child's environment, say) or because the
+# target is loopback, which the proxy refuses.
+get_services = ["EXAMPLE_TOOL_KEY"]
+
 # Optional. Extra environment variable names that mark an agent session.
 # start refuses when one is set. This list can add to the built-in names and
 # never remove from them.
 agent_env_markers = ["MY_AGENT_MARKER"]
+
+# Optional. 1 to 16 absolute paths added to the built-in agent programs
+# (claude and opencode). A start, a stop or the daemon inside one is refused.
+agent_programs = ["/home/example/bin/my-llm-agent"]
 
 # Optional, macOS only. Exact Python interpreter paths a listed Python tool may run
 # under, beyond the system folders (see "Python tools on macOS" below). One to
@@ -74,17 +84,41 @@ agent_env_markers = ["MY_AGENT_MARKER"]
 # interpreter, and on Windows.
 interpreters = ["/home/example/venvs/tools/bin/python3"]
 
-# The programs allowed to ask. A name is 1 to 32 characters of a-z, 0-9, _ and -,
-# starting with a letter or digit. A path is absolute; it is resolved to the
-# program's real path before it is compared, and two names may not resolve to
-# the same program. One to sixteen entries.
-[sanctioned]
-my-llm-cli = "/home/example/bin/my-llm-cli"
+# For every other service the daemon makes the HTTPS call itself: it adds the
+# credential header, so the program never receives the key.
+[proxy.EXAMPLE_API_KEY]
+host = "api.example.com"
+header = "Authorization"
+value_format = "Bearer {key}"
+
+# The programs allowed to ask. Each program is a table with an absolute path
+# and the 1 to 16 services it may ask for; it can ask for no other service.
+[sanctioned.my-llm-cli]
+path = "/home/example/bin/my-llm-cli"
+services = ["EXAMPLE_API_KEY"]
+
+[sanctioned.my-batcher]
+path = "/home/example/bin/my-batcher"
+services = ["EXAMPLE_API_KEY", "EXAMPLE_TOOL_KEY"]
 ```
 
-The two read limits are not clamped: a value past its ceiling, below 1 or not a whole number refuses the start with one line that names the key and the bound, and no part of the config takes effect. The ceilings are in the code and no file or variable raises them. They apply on macOS and Linux; on Windows both keys are refused and the `[limits]` table, which can only lower, bounds the proxy. A change reaches the running broker only after you stop it and start it again. `start` prints the numbers in force, after the listed programs and before the approval, and the daemon logs them once.
+Every service goes in exactly one place: a `[proxy.<SERVICE>]` table, or a name in `get_services`. A service in both is refused; a service in neither is refused with one line, `EXAMPLE_API_KEY has no [proxy.EXAMPLE_API_KEY] table; add one, or list it in get_services to hand the key to the listed program` for that service. To fix it, add the `[proxy.<SERVICE>]` table if the program only needs to call the service, or add the name to `get_services` if the program has to hold the key. A config from 0.1 has no mode lines, so every start with one is refused this way.
+
+The string form of `[sanctioned]` is refused: each listed program is its own `[sanctioned.<name>]` table with `path` (absolute) and `services` (1 to 16 names from `services`). A program can ask only for the services it lists; asking for another service is refused as `peer-refused`, and the broker's log line ends with `why=scope`, for `get` and for `request` alike.
+
+The two read limits are not clamped: a value past its ceiling, below 1 or not a whole number refuses the start with one line that names the key and the bound, and no part of the config takes effect. The ceilings are in the code and no file or variable raises them. They apply on macOS and Linux; on Windows both keys are refused. A `[limits]` table can only lower the proxy bounds (each entry up to its built-in ceiling) and needs at least one `[proxy.<SERVICE>]` table. A change reaches the running broker only after you stop it and start it again. `start` prints the numbers in force, after the listed programs and before the approval, and the daemon logs them once.
 
 Unknown fields are refused, so a key cannot ride in the config and the config cannot name the program that reads the keys. The password manager program is the `op` found on `PATH`, and it is checked as the running process on macOS and required to be root-owned under root-owned folders on Linux.
+
+### Consent at kickoff, and the cap
+
+Consent at kickoff means one approval at start opens every loaded service, within each listed program's scope, to the listed programs for up to 14 hours by default, with no person present; set a lower `max_hours` (for example `max_hours = 8`) to shorten it.
+
+It is not a prompt per use, not a per-program approval and not a check on each request. Proxy mode bounds that window to use and not theft: the program never holds the key. The scope bounds it to the services the program is listed for. The cap bounds its time.
+
+### A dedicated vault
+
+Keep the services keysteward reads in one dedicated vault used for nothing else (the `vault` config key), because that scopes what keysteward asks the password manager for. This is not vault isolation: the password manager's command line authorization covers the whole account for that terminal session, so a process that runs under that authorization can read any vault the account can read, whatever vault keysteward is configured with.
 
 ## 3. Rehearse with throwaway values
 
@@ -108,13 +142,24 @@ keysteward start
 
 Approve the password manager prompt once. The daemon reads every configured item with a single `op inject` call, so there is one approval for all of them.
 
-A listed program fetches a value. The client writes the value to stdout with no newline and refuses to write to a terminal:
+A listed program asks a proxy service through the request client. The body goes on standard input; the client prints the answer header line, then the body:
 
 ```sh
-key-broker-get EXAMPLE_API_KEY | my-llm-cli --key-from-stdin
+echo -n '{"text":"hi"}' | keysteward request EXAMPLE_API_KEY POST /v1/messages \
+  --header Content-Type:application/json
 ```
 
-`keysteward get EXAMPLE_API_KEY` does the same. A process that is not on the list gets `peer-refused`. A name that is not configured gets `unknown-service`. After the cap, every request gets `expired`. A request past a read limit gets `rate-limited`; the audit line for it ends with `limit=hour` or `limit=service-minute`, and the client prints `key broker refused the request (rate-limited)` with no start hint.
+The request client exits 0 when the daemon answered, whatever the upstream status, and 1 on a refusal. The console script `key-broker-request` runs the same code. `key-broker-request --mode EXAMPLE_API_KEY` prints `proxy` or `get` for the service, read from the config, and talks to no daemon.
+
+A get service hands the key to the listed program. The get client writes the value to stdout with no newline and refuses to write to a terminal:
+
+```sh
+key-broker-get EXAMPLE_TOOL_KEY | my-batcher --key-from-stdin
+```
+
+`keysteward get EXAMPLE_TOOL_KEY` does the same. `get` on a proxy service is refused as `proxy-only`: the daemon makes that call. `request` on a get service is refused with its reason, which names the service as a get service and says to ask with `get`.
+
+A process that is not on the list gets `peer-refused`. A service the program is not listed for gets `peer-refused` too, and the broker's log line ends with `why=scope`. A name that is not configured gets `unknown-service`. After the cap, every request gets `expired`. A request past a read limit gets `rate-limited`; the log line for it ends with `limit=hour` or `limit=service-minute`, and the client prints `key broker refused the request (rate-limited)` with no start hint.
 
 ## 5. Stop
 
@@ -152,5 +197,16 @@ On Linux the broker's log line for a refused request ends with `why=` and one wo
 | `unreadable` | The kernel hides a process fact from the broker, for example a launcher built non-dumpable, or the caller changed while the broker read it. |
 | `env` | A process in the chain carries an injection variable. Unset it. |
 | `depth` | The chain from the caller to the launcher is longer than the broker looks. |
+| `pid-race` | The peer or an ancestor process changed identity while the broker read it. Run the tool again. |
+
+The words `agent-ancestor` and `no-terminal` are not log rows: they are the refusal lines that `start`, `stop` or the daemon itself prints, as `(why=...)`, before anything is served. The ancestor walk refuses with `unreadable` too, the same word the request path prints in its log; here it is what it means for that walk:
+
+| `why=` | Meaning and fix |
+|---|---|
+| `agent-ancestor` | An ancestor process, read from the kernel, is an agent program: a path component named `claude` or `opencode`, or a path you listed in `agent_programs`. Start the command outside the agent session. |
+| `unreadable` | The ancestor chain cannot be read to its end: a process is missing, hides its path, or its parent pid leads out of what the kernel shows. Run it from a plain terminal. |
+| `no-terminal` | Standard input is not a terminal, or `/dev/tty` cannot be opened. Run the command in a terminal. |
+
+On a Linux kernel older than 6.5, `start` fails before anything is read from the password manager with one line naming the kernel version it found: `Linux kernel <release> has no SO_PEERPIDFD; keysteward needs Linux 6.5 or later`. The daemon does not serve. Upgrade the kernel.
 
 The client prints one line to stderr and exits 1. A config file that exists but cannot be opened, read or parsed is also a refusal: the client does not guess another socket. The line names the reason.

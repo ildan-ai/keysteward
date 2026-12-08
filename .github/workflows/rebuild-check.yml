@@ -1,0 +1,142 @@
+name: Rebuild check
+
+# Rebuilds a release from its tag and compares the result with what the
+# registry and the GitHub release serve.
+#
+# What "independent" means here: independent of the release run. This is a
+# separate workflow file, it starts its own run, it runs on another runner, it
+# shares no artifact with the run that built the release, and the comparison is
+# against what the registry and the GitHub release serve, not against what that
+# run built. It is not independent of GitHub itself, of the repository's
+# source, of the pinned build image or of the toolchain: a compromise of any of
+# those reproduces the same bytes and passes here. A rebuild by anyone else, on
+# their own machine and toolchain, is the stronger check, and the README says
+# how to run one.
+#
+# A release the release workflow creates with the default token does not start
+# other workflows through the release event, so the release workflow's own
+# completion is the trigger that fires in practice; the release event and the
+# manual dispatch remain for releases made by other means.
+
+on:
+  release:
+    types: [published]
+  workflow_run:
+    workflows: ["Release to PyPI"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to rebuild, for example v0.2.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rebuild-check-${{ github.event.release.tag_name || inputs.tag || github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Validate the tag
+    runs-on: ubuntu-latest
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - id: check
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+        shell: bash
+        run: |
+          tag="${RELEASE_TAG:-${INPUT_TAG:-$RUN_TAG}}"
+          if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::not a release tag of the form vX.Y.Z: $tag"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+  rebuild-pure:
+    needs: tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install build backend
+        run: pip install 'build==1.2.2'
+      - name: Build distributions from the tag
+        env:
+          PIP_CONSTRAINT: ${{ github.workspace }}/constraints-dev.txt
+        run: python tools/build_dist.py --outdir dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: rebuilt-pure
+          path: dist/
+          if-no-files-found: error
+
+  rebuild-linux:
+    needs: tag
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [x86_64, aarch64]
+    env:
+      BUILD_IMAGE: gcc@sha256:1d71f0f3450214bef38fe09e6f610fb6cca90cf97b43f4ce845bfc32a4168818
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: pip install 'build==1.2.2' 'wheel==0.45.1'
+      - name: Build the static launcher in the pinned image
+        run: |
+          platform=linux/amd64
+          if [ "$ARCH" = aarch64 ]; then platform=linux/arm64; fi
+          mkdir out
+          docker run --rm --platform "$platform" \
+            -v "$PWD/native:/n:ro" -v "$PWD/out:/out" \
+            "$BUILD_IMAGE" sh /n/build.sh /out/ks-launch
+          sha256sum out/ks-launch
+      - name: Build the platform wheel around the rebuilt launcher
+        env:
+          PIP_CONSTRAINT: ${{ github.workspace }}/constraints-dev.txt
+        run: python tools/build_linux_wheel.py --binary out/ks-launch --arch "$ARCH" --out dist-linux
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: rebuilt-linux-${{ matrix.arch }}
+          path: dist-linux/
+
+  compare:
+    name: Compare the rebuild with the registry and the release
+    needs: [tag, rebuild-pure, rebuild-linux]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: rebuilt-*
+          path: rebuilt
+          merge-multiple: true
+      - name: Compare the rebuilt files with the registry and the release
+        shell: bash
+        run: python3 tools/check_rebuild.py --rebuilt rebuilt --project ildan-keysteward --version "$VERSION" --repo "$REPO"

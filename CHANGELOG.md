@@ -2,6 +2,37 @@
 
 All notable changes are recorded here. The format follows Keep a Changelog and the project follows Semantic Versioning.
 
+## [0.2.0]
+
+This release breaks a 0.1 config on purpose, and a 0.1 config is refused at start with a one-line message that names what to change. Windows is unchanged and does not serve. The release date is added when the tag is made.
+
+### Changed
+
+- `proxy` is now the default mode on macOS and Linux, so a config that relied on the old default and named no mode must name it now.
+- Every `[sanctioned.<name>]` entry is now a table with `path` and `services`; the old string form is refused with a one-line message.
+- `get_services` lists the services whose key is handed to a program, so the operator sees before the approval exactly what a run would receive.
+- `max_hours` still defaults to 14 hours: a lower value is accepted, and the ceiling stays 14.
+- The proxy tables and the `[limits]` table are accepted on macOS and Linux, and `start` prints each program's services and the get and proxy lists before the approval.
+
+### Added
+
+- A program can ask only for the services listed for it, and a request outside that list is refused with `why=scope`.
+- The new `request` command and the stable name `key-broker-request`, both with a `--mode` option.
+- The `agent_programs` config key, with the refusals it drives: start, stop and the daemon refuse when the process sits under an agent ancestor (`why=agent-ancestor`), when an ancestor in the chain cannot be read (`why=unreadable`), or when there is no terminal (`why=no-terminal`).
+- GitHub build provenance for every release file, a documented "Verify a release" section in the README, and the `rebuild-check.yml` workflow, which rebuilds the release files and compares their digests.
+- In the README: the sections on consent at kickoff, the dedicated vault, which services give the key to a program, and five more comparison rows.
+- In the threat model: R262.Am9.1 to R262.Am9.6.
+
+### Removed
+
+- The Linux creation-time fallback for peer identity.
+
+### Security
+
+- On macOS the connecting peer is identified by its audit token, with the process id word of the token required to equal the peer pid; a missing symbol makes the layer refuse to serve. Ancestors are still read by pid, and whether the macOS ancestor bracket narrows the window is untested until it is measured on a real machine.
+- On Linux the peer check requires `SO_PEERPIDFD` and refuses to start on a kernel older than 6.5, naming the kernel version, instead of checking by a weaker path.
+- The Windows proxy core module is renamed from the Windows-only name; there is no shim, so an import of the old module name fails instead of silently binding to a module that no longer matches the design.
+
 ## [0.1.0]
 
 The first release. macOS and Linux serve. Windows ships and does not serve: `service install` refuses and says why, so no service is created. A later release will serve once the Windows measurements in `docs/windows-measurements.md` have been recorded on a real machine. The release date is added when the tag is made.

@@ -15,7 +15,10 @@ on:
       # (`launcher-verify`), the file inside each wheel must be that build
       # (`assemble`, and again on the uploaded artifact in `verify-dist`), and the
       # scrub reads the wheel's binary member. After the publish, `verify-registry`
-      # fails the run when the registry serves other bytes than the run built.
+      # fails the run when the registry serves other bytes than the run built, the
+      # `provenance` job attests every file the release attaches, and
+      # `rebuild-check.yml` rebuilds the release from the tag on another runner and
+      # compares it with the registry and the release.
       # Every wheel and the sdist are byte-reproducible (tools/build_dist.py), so the
       # SHA-256 of a released file is one anyone can rebuild and check.
       - 'v[0-9]*'
@@ -452,9 +455,50 @@ jobs:
           python tools/check_registry_wheels.py \
             --dist dist --project ildan-keysteward --version "${GITHUB_REF_NAME#v}"
 
+  # The `provenance` job attests the exact files the `github-release` job
+  # attaches: the four distribution files, the SBOM and the two launcher digest
+  # files, seven in all. The attestation proves a file was produced by this
+  # workflow in this repository; it does not prove the workflow is free of a
+  # malicious change, which stays the package-trust residual. The job holds no
+  # publish permission and no environment, and the pinned action's inputs were
+  # read at that commit.
+  provenance:
+    name: Build provenance for every release file
+    needs: [assemble, verify-dist]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: sbom
+          path: sbom/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: launcher-digests
+          path: digests/
+      - id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: |
+            dist/*
+            sbom/*
+            digests/*
+      - name: Compare each attested digest with its file before the release is created
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: python3 tools/check_attestation.py --bundle "$BUNDLE" --expect 7 dist sbom digests
+
   github-release:
     name: GitHub Release (dist, SBOM and launcher digests)
-    needs: [assemble, publish, verify-registry]
+    needs: [assemble, publish, verify-registry, provenance]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -480,4 +524,4 @@ jobs:
           gh release create "$TAG" dist/* sbom/* digests/* \
             --repo "$REPO" \
             --title "$TAG" \
-            --notes "keysteward $TAG. See CHANGELOG.md for the release notes. A CycloneDX SBOM names the native launcher of each Linux wheel with its SHA-256, and the launcher digests are attached beside the wheels. The two launcher builds per architecture agreed byte for byte on the same pinned toolchain; that shows the build is deterministic, not that another toolchain gives the same bytes."
+            --notes "keysteward $TAG. See CHANGELOG.md for the release notes. A CycloneDX SBOM names the native launcher of each Linux wheel with its SHA-256, and the launcher digests are attached beside the wheels. The two launcher builds per architecture agreed byte for byte on the same pinned toolchain; that shows the build is deterministic, not that another toolchain gives the same bytes. Every attached file carries a GitHub build provenance attestation; see the README section Verify a release."
