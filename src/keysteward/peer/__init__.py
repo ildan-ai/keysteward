@@ -7,7 +7,7 @@ from typing import FrozenSet, List, Optional
 
 from keysteward import config
 from keysteward.errors import BrokerError
-from keysteward.peer import launch
+from keysteward.peer import launch, linux
 from keysteward.peer.base import Inspector
 from keysteward.peer.darwin import DarwinInspector
 from keysteward.peer.linux import LinuxInspector
@@ -18,6 +18,7 @@ def make_inspector(
     platform: Optional[str] = None,
     measured: Optional[FrozenSet[str]] = None,
     launcher_folder: Optional[str] = None,
+    peerpidfd: Optional[bool] = None,
 ) -> Inspector:
     """The peer layer for this machine; an OS that has not been measured serves nobody."""
     platform = config.PLATFORM if platform is None else platform
@@ -28,13 +29,27 @@ def make_inspector(
                 "Linux serves nobody until the peer check has been measured on a "
                 "real Linux machine"
             )
+        # Ask through the module attribute, so a test can patch the probe.
+        has_peerpidfd = (
+            linux._kernel_has_peerpidfd() if peerpidfd is None else peerpidfd
+        )
+        if not has_peerpidfd:
+            return NoInspector(
+                f"Linux kernel {os.uname().release} has no SO_PEERPIDFD; "
+                "keysteward needs Linux 6.5 or later",
+                refusal_why="kernel",
+            )
         try:
             pin = launch.load_pin(os.getuid(), launcher_folder)
         except BrokerError as exc:
             return NoInspector(f"Linux serves nobody without a trusted launcher: {exc}")
         return LinuxInspector(pin=pin)
     if platform == "darwin" and "darwin" in measured:
-        return DarwinInspector()
+        try:
+            return DarwinInspector()
+        except BrokerError as exc:
+            # A missing symbol or token option serves nobody on this system.
+            return NoInspector(str(exc), refusal_why="symbol")
     return NoInspector()
 
 
@@ -46,10 +61,5 @@ def start_notes(inspector: Inspector) -> List[str]:
         notes = []
         if inspector.pin is not None:
             notes.append(f"launcher {inspector.pin.path} sha256 {inspector.pin.digest}")
-        if not inspector.has_pidfd:
-            notes.append(
-                "residual R11: this kernel has no SO_PEERPIDFD, so a pid reused "
-                "between accept and the /proc reads is not detected (Linux 6.5 closes it)"
-            )
         return notes
     return []

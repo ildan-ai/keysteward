@@ -451,7 +451,7 @@ def test_a_native_executable_in_another_namespace_is_refused(machine):
 def test_an_inspector_with_no_launcher_pin_matches_nothing(machine):
     machine.honest_chain()
     bare = plinux.LinuxInspector(
-        proc_root=str(machine.proc), pidfd_alive=lambda fd: True, pidfd_supported=False
+        proc_root=str(machine.proc), pidfd_alive=lambda fd: True
     )
     verdict = verdict_of(machine, inspector=bare)
     assert verdict.tool is None and verdict.why == "no-launcher"
@@ -459,7 +459,10 @@ def test_an_inspector_with_no_launcher_pin_matches_nothing(machine):
 
 def test_a_pure_wheel_on_linux_serves_nobody_and_names_the_wheel(short_dir):
     inspector = kpeer.make_inspector(
-        "linux", frozenset({"darwin", "linux"}), launcher_folder=str(short_dir / "none")
+        "linux",
+        frozenset({"darwin", "linux"}),
+        launcher_folder=str(short_dir / "none"),
+        peerpidfd=True,
     )
     assert isinstance(inspector, pnone.NoInspector)
     assert "platform wheel" in inspector.reason

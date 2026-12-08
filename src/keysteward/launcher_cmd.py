@@ -18,7 +18,12 @@ from keysteward import harden
 from keysteward.errors import BrokerError
 from keysteward.peer import launch
 from keysteward.peer.base import PeerVerifier
-from keysteward.peer.linux import SO_PEERCRED_LINUX, SOL_SOCKET_LINUX, LinuxInspector
+from keysteward.peer.linux import (
+    SO_PEERCRED_LINUX,
+    SO_PEERPIDFD_LINUX,
+    SOL_SOCKET_LINUX,
+    LinuxInspector,
+)
 
 SELFCHECK_WAIT_SECONDS = 10
 # Older kernels read at most 127 bytes of a script's first line.
@@ -101,10 +106,16 @@ class _StandInConnection:
 
     def __init__(self, pid: int, uid: int) -> None:
         self._credentials = struct.pack("=iII", pid, uid, 0)
+        self._pid = pid
 
-    def getsockopt(self, level: int, option: int, size: int = 0) -> bytes:
+    def getsockopt(self, level: int, option: int, size: int = 0) -> "bytes | int":
         if (level, option) == (SOL_SOCKET_LINUX, SO_PEERCRED_LINUX):
             return self._credentials
+        if (level, option) == (SOL_SOCKET_LINUX, SO_PEERPIDFD_LINUX):
+            open_pidfd = getattr(os, "pidfd_open", None)
+            if open_pidfd is None:
+                raise OSError("pidfd_open is not available on this kernel")
+            return int(open_pidfd(self._pid))
         raise OSError("not offered by the stand-in")
 
 
@@ -145,9 +156,7 @@ def _verify_selfcheck(pin: launch.LauncherPin, folder: str, pid: int) -> str:
     """Runs the broker's own inspector and verifier on the launcher's tool; a failure's text."""
     script = os.path.realpath(os.path.join(folder, launch.SELFCHECK_FILE))
     uid = os.getuid()
-    verifier = PeerVerifier(
-        LinuxInspector(pin=pin, pidfd_supported=False), {"selfcheck": script}, uid
-    )
+    verifier = PeerVerifier(LinuxInspector(pin=pin), {"selfcheck": script}, uid)
     verdict = verifier.verify(_StandInConnection(pid, uid))  # type: ignore[arg-type]
     if verdict.tool == "selfcheck":
         return ""

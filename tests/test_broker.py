@@ -2644,12 +2644,15 @@ SOL_SOCKET_LINUX = 1
 SO_PEERCRED_LINUX = 17
 SO_PEERPIDFD_LINUX = 77
 
+# The sentinel default: the kernel answers SO_PEERPIDFD with a fresh fd.
+NO_PIDFD_SENTINEL = object()
+
 
 class FakePeerConn:
     """A connection whose kernel answers come from the test."""
 
     def __init__(
-        self, pid: int, pidfd: Optional[int] = None, uid: Optional[int] = None
+        self, pid: int, pidfd: Any = NO_PIDFD_SENTINEL, uid: Optional[int] = None
     ):
         self.cred = struct.pack("=iII", pid, os.getuid() if uid is None else uid, 0)
         self.pidfd = pidfd
@@ -2660,6 +2663,9 @@ class FakePeerConn:
         if (level, option) == (SOL_SOCKET_LINUX, SO_PEERPIDFD_LINUX):
             if self.pidfd is None:
                 raise OSError(errno.ENOPROTOOPT, "no pidfd on this kernel")
+            if self.pidfd is NO_PIDFD_SENTINEL:
+                # A fresh descriptor each time: the inspector closes it on release.
+                return os.open(os.devnull, os.O_RDONLY)
             return self.pidfd
         raise OSError(errno.ENOPROTOOPT, "unexpected option")
 
@@ -2687,16 +2693,14 @@ def write_proc(
     return folder
 
 
-def linux_inspector(root: Path, alive: bool = True, pidfd: bool = False) -> Any:
-    return plinux.LinuxInspector(
-        proc_root=str(root), pidfd_alive=lambda fd: alive, pidfd_supported=pidfd
-    )
+def linux_inspector(root: Path, alive: bool = True) -> Any:
+    return plinux.LinuxInspector(proc_root=str(root), pidfd_alive=lambda fd: alive)
 
 
 def test_the_linux_inspector_reads_the_peer_and_holds_a_pidfd_until_released():
     read_end, write_end = os.pipe()
     try:
-        inspector = plinux.LinuxInspector(pidfd_supported=True)
+        inspector = plinux.LinuxInspector()
         assert inspector.peer(FakePeerConn(77, pidfd=read_end)) == (os.getuid(), 77)
         os.fstat(read_end)  # still open while the reads run
         inspector.release()
@@ -2707,7 +2711,7 @@ def test_the_linux_inspector_reads_the_peer_and_holds_a_pidfd_until_released():
 
 
 def test_a_connection_with_no_credentials_or_no_pid_is_refused():
-    inspector = plinux.LinuxInspector(pidfd_supported=False)
+    inspector = plinux.LinuxInspector()
     assert inspector.peer(FakePeerConn(0)) is None
 
     class Broken:
@@ -2718,17 +2722,8 @@ def test_a_connection_with_no_credentials_or_no_pid_is_refused():
 
 
 def test_a_kernel_that_names_a_pidfd_but_cannot_give_one_fails_closed():
-    inspector = plinux.LinuxInspector(pidfd_supported=True)
+    inspector = plinux.LinuxInspector()
     assert inspector.peer(FakePeerConn(77, pidfd=None)) is None
-
-
-def test_a_kernel_without_so_peerpidfd_still_serves_and_says_so(short_dir):
-    machine = Machine(short_dir)
-    machine.honest_chain()
-    inspector = machine.inspector()
-    assert inspector.has_pidfd is False
-    verdict = machine.verifier(inspector).verify(FakePeerConn(10))
-    assert verdict.tool == "tool" and verdict.pid == 10
 
 
 def test_the_linux_layer_reads_the_process_facts_from_proc(short_dir):
@@ -2761,14 +2756,11 @@ def test_a_pid_that_is_gone_when_the_reads_finish_is_refused(short_dir):
     """The pidfd shows the process was reaped, so its pid may now be another's."""
     machine = Machine(short_dir)
     machine.honest_chain()
-    alive = machine.verifier(machine.inspector(alive=True))
-    assert alive.verify(FakePeerConn(10, pidfd=None)).allowed
     read_end, write_end = os.pipe()
     try:
         inspector = plinux.LinuxInspector(
             proc_root=str(machine.proc),
             pidfd_alive=lambda fd: False,
-            pidfd_supported=True,
             pin=machine.pin(),
         )
         gone = machine.verifier(inspector)
@@ -2785,7 +2777,6 @@ def test_the_pidfd_is_closed_after_every_verdict(short_dir):
         inspector = plinux.LinuxInspector(
             proc_root=str(machine.proc),
             pidfd_alive=lambda fd: True,
-            pidfd_supported=True,
             pin=machine.pin(),
         )
         machine.verifier(inspector).verify(FakePeerConn(10, pidfd=read_end))
@@ -3002,15 +2993,18 @@ def test_a_linux_start_at_yama_level_2_hardens_then_reads(monkeypatch, short_dir
     assert order == ["harden", "read"]
 
 
-def test_a_kernel_without_so_peerpidfd_logs_the_pid_reuse_residual_once(
+def test_a_linux_start_on_a_kernel_without_so_peerpidfd_refuses_before_any_key_read(
     monkeypatch, short_dir, capsys
 ):
     order: List[str] = []
     code = start_as_linux(
         monkeypatch, short_dir, "2\n", order, measured=True, pidfd=False
     )
-    assert code == 0
-    assert capsys.readouterr().err.count("R11") == 1
+    assert code == 2
+    assert "read" not in order
+    err = capsys.readouterr().err
+    assert os.uname().release in err and "6.5" in err
+    assert "R11" not in err
 
 
 def test_a_kernel_with_so_peerpidfd_logs_no_residual(monkeypatch, short_dir, capsys):
@@ -3040,9 +3034,37 @@ def test_a_measured_linux_with_a_trusted_launcher_gets_the_linux_inspector(
     monkeypatch,
 ):
     monkeypatch.setattr(kpeer.launch, "load_pin", lambda uid, folder=None: FAKE_PIN)
-    inspector = kpeer.make_inspector("linux", frozenset({"darwin", "linux"}))
+    inspector = kpeer.make_inspector(
+        "linux", frozenset({"darwin", "linux"}), peerpidfd=True
+    )
     assert isinstance(inspector, plinux.LinuxInspector)
     assert inspector.pin is FAKE_PIN
+
+
+def test_a_kernel_without_peerpidfd_serves_nobody_with_why_kernel(monkeypatch):
+    monkeypatch.setattr(
+        os,
+        "uname",
+        lambda: type("Uname", (), {"release": "5.15.0-1-test"})(),
+    )
+    inspector = kpeer.make_inspector(
+        "linux", frozenset({"darwin", "linux"}), peerpidfd=False
+    )
+    assert isinstance(inspector, pnone.NoInspector)
+    assert "5.15.0-1-test" in inspector.reason and "6.5" in inspector.reason
+    assert inspector.refusal_why == "kernel"
+    monkeypatch.setattr(kpeer.launch, "load_pin", lambda uid, folder=None: FAKE_PIN)
+    serving = kpeer.make_inspector(
+        "linux", frozenset({"darwin", "linux"}), peerpidfd=True
+    )
+    assert isinstance(serving, plinux.LinuxInspector)
+    unmeasured = kpeer.make_inspector("linux", frozenset({"darwin"}), peerpidfd=False)
+    assert "measured" in unmeasured.reason
+
+
+def test_a_connection_with_no_pidfd_is_refused():
+    inspector = plinux.LinuxInspector(pidfd_alive=lambda fd: True)
+    assert inspector.peer(FakePeerConn(77, pidfd=None)) is None
 
 
 def test_a_measured_linux_without_a_launcher_serves_nobody(short_dir):

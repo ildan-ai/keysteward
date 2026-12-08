@@ -8,24 +8,73 @@ import os
 import socket
 import struct
 import sys
-from typing import FrozenSet, Optional, Tuple
+import threading
+from typing import Any, FrozenSet, Optional, Tuple
 
-from keysteward.peer.base import DUPLICATE_LAUNCHER, PYTHON_LAUNCHER_ENV, ProcInfo
+from keysteward.errors import BrokerError
+from keysteward.peer.base import (
+    DUPLICATE_LAUNCHER,
+    PYTHON_LAUNCHER_ENV,
+    PidRace,
+    ProcInfo,
+)
 
 SOL_LOCAL = 0
 LOCAL_PEERCRED = 0x001
 LOCAL_PEERPID = 0x002
+LOCAL_PEERTOKEN = 0x006
 CTL_KERN = 1
 KERN_PROCARGS2 = 49
 PROC_PIDTBSDINFO = 3
+PROC_PIDUNIQIDENTIFIERINFO = 17
+TOKEN_SIZE = 32
+
+
+def _not_exported(symbol: str) -> str:
+    return (
+        f"the macOS peer check needs {symbol}, which this system does not "
+        "export; refusing to serve"
+    )
 
 
 class DarwinInspector:
     """The macOS kernel's view of a connection and of a process."""
 
-    def __init__(self) -> None:
-        self._libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
-        self._libproc = ctypes.CDLL(ctypes.util.find_library("proc"), use_errno=True)
+    def __init__(
+        self,
+        libc: Optional[Any] = None,
+        libproc: Optional[Any] = None,
+    ) -> None:
+        self._libc = libc or ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+        self._libproc = libproc or ctypes.CDLL(
+            ctypes.util.find_library("proc"), use_errno=True
+        )
+        # Every symbol the reads need must be present; a system without one
+        # cannot identify a peer at all.
+        for holder, name in (
+            (self._libproc, "proc_pidpath_audittoken"),
+            (self._libproc, "proc_pidinfo"),
+            (self._libproc, "proc_pidpath"),
+            (self._libc, "sysctl"),
+        ):
+            if not hasattr(holder, name):
+                raise BrokerError(_not_exported(name))
+        # The token option must actually be served on a local socket, or the
+        # peer cannot be identified.
+        left, right = socket.socketpair()
+        try:
+            try:
+                token = left.getsockopt(SOL_LOCAL, LOCAL_PEERTOKEN, TOKEN_SIZE)
+            except OSError:
+                token = b""
+        finally:
+            left.close()
+            right.close()
+        if len(token) != TOKEN_SIZE:
+            raise BrokerError(_not_exported("LOCAL_PEERTOKEN"))
+        # Per-connection state: the audit token and pid `peer` held, and the
+        # parent links the unique-id reads have recorded.
+        self._state = threading.local()
         # The parser leans on a measured kernel layout. If this process's own
         # buffer does not parse back to the argv it was started with, the layout
         # differs on this system and no peer can be told apart safely.
@@ -33,17 +82,47 @@ class DarwinInspector:
         self._layout_understood = own is not None and own[0] == tuple(sys.orig_argv)
 
     def peer(self, conn: socket.socket) -> Optional[Tuple[int, int]]:
+        self.release()
         try:
             cred = conn.getsockopt(SOL_LOCAL, LOCAL_PEERCRED, 76)
             pid = conn.getsockopt(SOL_LOCAL, LOCAL_PEERPID)
             uid = struct.unpack("=IIh", cred[:10])[1]
         except (OSError, struct.error):
             return None
+        # The audit token names one pid version: word 5 is the pid it was
+        # minted for, so a token about another pid is a race already.
+        try:
+            token = conn.getsockopt(SOL_LOCAL, LOCAL_PEERTOKEN, TOKEN_SIZE)
+        except OSError as exc:
+            raise PidRace(pid) from exc
+        if len(token) != TOKEN_SIZE:
+            raise PidRace(pid)
+        if struct.unpack("=8I", token)[5] != pid:
+            raise PidRace(pid)
+        self._state.token = token
+        self._state.pid = pid
+        self._state.links = {}
         return uid, pid
 
     def info(self, pid: int) -> Optional[ProcInfo]:
         if not self._layout_understood:
             return None
+        if pid == getattr(self._state, "pid", None) and getattr(
+            self._state, "token", None
+        ):
+            return self._peer_info(pid)
+        return self._other_info(pid)
+
+    def _peer_info(self, pid: int) -> Optional[ProcInfo]:
+        """The held peer: every read is pinned by its audit token."""
+        token = self._state.token
+        path1 = self._token_path(token)
+        if path1 is None:
+            raise PidRace(pid)
+        ids1 = self._unique_ids(pid)
+        if ids1 is None:
+            raise PidRace(pid)
+        self._check_link(pid, ids1[0])
         bsd = _BsdInfo()
         size = ctypes.sizeof(bsd)
         if (
@@ -52,13 +131,60 @@ class DarwinInspector:
             )
             != size
         ):
-            return None
-        path = ctypes.create_string_buffer(4096)
-        if self._libproc.proc_pidpath(pid, path, 4096) <= 0:
+            # A recycled pid would also fail this read, so the closing reads
+            # must still confirm the identity before calling it unreadable.
+            self._confirm_peer(pid, token, path1, ids1)
             return None
         args = self._arguments(pid)
         if args is None:
+            self._confirm_peer(pid, token, path1, ids1)
             return None
+        ids2 = self._confirm_peer(pid, token, path1, ids1)
+        self._record_link(bsd.ppid, ids2[1])
+        argv, env_names, launcher = args
+        return ProcInfo(
+            pid=pid,
+            ppid=bsd.ppid,
+            uid=bsd.uid,
+            started=(bsd.start_sec, bsd.start_usec),
+            exec_path=path1,
+            argv=argv,
+            env_names=env_names,
+            launcher=launcher,
+        )
+
+    def _other_info(self, pid: int) -> Optional[ProcInfo]:
+        """A pid the token does not name (an ancestor), read by pid twice."""
+        ids1 = self._unique_ids(pid)
+        if ids1 is None:
+            if pid in getattr(self._state, "links", {}):
+                # This pid was read once already and pinned by a child's link;
+                # that it is now unreadable means it changed under the reads.
+                raise PidRace(pid)
+            return None
+        self._check_link(pid, ids1[0])
+        bsd = _BsdInfo()
+        size = ctypes.sizeof(bsd)
+        if (
+            self._libproc.proc_pidinfo(
+                pid, PROC_PIDTBSDINFO, 0, ctypes.byref(bsd), size
+            )
+            != size
+        ):
+            # A recycled pid would also fail this read, so the closing read
+            # must still confirm the identity before calling it unreadable.
+            self._confirm_other(pid, ids1)
+            return None
+        path = ctypes.create_string_buffer(4096)
+        if self._libproc.proc_pidpath(pid, path, 4096) <= 0:
+            self._confirm_other(pid, ids1)
+            return None
+        args = self._arguments(pid)
+        if args is None:
+            self._confirm_other(pid, ids1)
+            return None
+        ids2 = self._confirm_other(pid, ids1)
+        self._record_link(bsd.ppid, ids2[1])
         argv, env_names, launcher = args
         return ProcInfo(
             pid=pid,
@@ -70,6 +196,65 @@ class DarwinInspector:
             env_names=env_names,
             launcher=launcher,
         )
+
+    def _unique_ids(self, pid: int) -> Optional[Tuple[int, int]]:
+        """(p_uniqueid, p_puniqueid): a number minted once per process, and its parent's."""
+        buf = (ctypes.c_ubyte * 56)()
+        if (
+            self._libproc.proc_pidinfo(
+                pid, PROC_PIDUNIQIDENTIFIERINFO, 0, ctypes.byref(buf), 56
+            )
+            != 56
+        ):
+            return None
+        return struct.unpack_from("=QQ", bytes(buf), 16)
+
+    def _confirm_peer(
+        self,
+        pid: int,
+        token: bytes,
+        path1: str,
+        ids1: Tuple[int, int],
+    ) -> Tuple[int, int]:
+        """The closing reads by token; a changed identity is a race, not a gap."""
+        path2 = self._token_path(token)
+        if path2 is None or path2 != path1:
+            raise PidRace(pid)
+        ids2 = self._unique_ids(pid)
+        if ids2 is None or ids2[0] != ids1[0]:
+            raise PidRace(pid)
+        return ids2
+
+    def _confirm_other(self, pid: int, ids1: Tuple[int, int]) -> Tuple[int, int]:
+        """The closing read by pid; a changed identity is a race, not a gap."""
+        ids2 = self._unique_ids(pid)
+        if ids2 is None or ids2[0] != ids1[0]:
+            raise PidRace(pid)
+        return ids2
+
+    def _token_path(self, token: bytes) -> Optional[str]:
+        """The executable path the audit token names, by the token, not a pid."""
+        token_array = (ctypes.c_uint32 * 8).from_buffer_copy(token)
+        path = ctypes.create_string_buffer(4096)
+        if (
+            self._libproc.proc_pidpath_audittoken(ctypes.byref(token_array), path, 4096)
+            <= 0
+        ):
+            return None
+        return path.value.decode(errors="replace")
+
+    def _check_link(self, pid: int, uniqueid: int) -> None:
+        expected = getattr(self._state, "links", {}).get(pid)
+        if expected is not None and expected != uniqueid:
+            raise PidRace(pid)
+
+    def _record_link(self, ppid: int, puniqueid: int) -> None:
+        # The child's p_puniqueid is what its parent's p_uniqueid must still be.
+        if puniqueid != 0:
+            links = getattr(self._state, "links", None)
+            if links is None:
+                links = self._state.links = {}
+            links[ppid] = puniqueid
 
     def _arguments(
         self, pid: int
@@ -84,7 +269,9 @@ class DarwinInspector:
         return parse_procargs(buf.raw[: size.value])
 
     def release(self) -> None:
-        pass
+        self._state.token = None
+        self._state.pid = None
+        self._state.links = {}
 
 
 class _BsdInfo(ctypes.Structure):

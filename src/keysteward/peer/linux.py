@@ -1,4 +1,4 @@
-"""Linux peer facts: SO_PEERCRED held by a pidfd, and /proc reads."""
+"""Linux peer facts: SO_PEERCRED and SO_PEERPIDFD held by a pidfd, and /proc reads."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import struct
 import threading
 from typing import Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
-from keysteward.peer.base import FileId, HeldFile, ProcInfo, WalkRules
+from keysteward.peer.base import FileId, HeldFile, PidRace, ProcInfo, WalkRules
 from keysteward.peer.launch import SCRIPT_FD, LauncherPin, LauncherRules, RefuseRules
 
 # Socket options (values from the kernel headers; the socket module names them
@@ -79,11 +79,12 @@ def _kernel_has_peerpidfd() -> bool:
 class LinuxInspector:
     """The Linux kernel's view of a connection and of a process.
 
-    The peer comes from SO_PEERCRED. Where the kernel supports it, SO_PEERPIDFD
-    hands over a pidfd that stays open until `release`: a pid is reused only after
-    the process is reaped, so a pidfd that still reports a live process after the
-    /proc reads proves those reads saw the peer and no later holder of its pid. On
-    an older kernel there is no such proof and the race is residual R11.
+    The peer comes from SO_PEERCRED, and SO_PEERPIDFD hands over a pidfd that
+    stays open until `release`: a pid is reused only after the process is
+    reaped, so a pidfd that still reports a live process after the /proc reads
+    proves those reads saw the peer and no later holder of its pid. SO_PEERPIDFD
+    is required (Linux 6.5 and later); a connection whose pidfd cannot be taken
+    is refused.
 
     Program, arguments, environment names and parent come from /proc, read once
     per request, with the kernel-held facts the launcher walk judges: the file the
@@ -97,15 +98,11 @@ class LinuxInspector:
         self,
         proc_root: str = "/proc",
         pidfd_alive: Callable[[int], bool] = _pidfd_alive,
-        pidfd_supported: Optional[bool] = None,
         pin: Optional[LauncherPin] = None,
     ) -> None:
         self._proc = proc_root
         self.pin = pin
         self._pidfd_alive = pidfd_alive
-        self.has_pidfd = (
-            _kernel_has_peerpidfd() if pidfd_supported is None else pidfd_supported
-        )
         # Each connection is verified on its own thread, so each holds its own pidfd.
         self._held = threading.local()
 
@@ -116,11 +113,7 @@ class LinuxInspector:
                 SOL_SOCKET_LINUX, SO_PEERCRED_LINUX, struct.calcsize("=iII")
             )
             pid, uid, _ = struct.unpack("=iII", cred)
-            pidfd = (
-                conn.getsockopt(SOL_SOCKET_LINUX, SO_PEERPIDFD_LINUX)
-                if self.has_pidfd
-                else None
-            )
+            pidfd = conn.getsockopt(SOL_SOCKET_LINUX, SO_PEERPIDFD_LINUX)
         except (OSError, struct.error):
             return None
         if pid <= 0:
@@ -144,6 +137,15 @@ class LinuxInspector:
         if pidfd is not None:
             os.close(pidfd)
 
+    def _check_alive(self, pid: int) -> None:
+        pidfd = getattr(self._held, "pidfd", None)
+        if (
+            pidfd is not None
+            and pid == getattr(self._held, "pid", 0)
+            and not self._pidfd_alive(pidfd)
+        ):
+            raise PidRace(pid)
+
     def info(self, pid: int) -> Optional[ProcInfo]:
         folder = os.path.join(self._proc, str(pid))
         try:
@@ -158,18 +160,13 @@ class LinuxInspector:
             with open(os.path.join(folder, "stat"), errors="replace") as fh:
                 stat_fields = parse_proc_stat(fh.read())
         except OSError:
+            self._check_alive(pid)
             return None
         if stat_fields is None:
-            return None
-        pidfd = getattr(self._held, "pidfd", None)
-        if (
-            pidfd is not None
-            and pid == getattr(self._held, "pid", 0)
-            and not self._pidfd_alive(pidfd)
-        ):
+            self._check_alive(pid)
             return None
         ppid, started = stat_fields
-        return ProcInfo(
+        info = ProcInfo(
             pid=pid,
             ppid=ppid,
             uid=uid,
@@ -183,6 +180,11 @@ class LinuxInspector:
             namespaces=_namespaces(folder),
             children=_children(folder),
         )
+        # The liveness check comes last, so every /proc read above is covered by
+        # it: a pidfd that still reports a live process proves those reads saw
+        # the peer and no later holder of its pid.
+        self._check_alive(pid)
+        return info
 
 
 def _link(folder: str, name: str) -> Optional[str]:
