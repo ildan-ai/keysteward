@@ -23,6 +23,7 @@ STABLE = {
     "key-broker-start": "keysteward.cli:start_main",
     "key-broker-stop": "keysteward.cli:stop_main",
     "key-broker-status": "keysteward.cli:status_main",
+    "key-broker-request": "keysteward.client_request:console_main",
 }
 
 
@@ -78,7 +79,7 @@ def read_metadata(wheel: Path, name: str) -> str:
         return archive.read(member).decode()
 
 
-def test_the_wheel_declares_the_five_console_scripts(dist):
+def test_the_wheel_declares_the_six_console_scripts(dist):
     text = read_metadata(dist["wheel"], "entry_points.txt")
     scripts = dict(
         line.split(" = ")
@@ -173,6 +174,8 @@ def test_every_stable_name_runs_from_the_installed_wheel(installed, tmp_path):
     assert (
         usage.returncode == 2 and usage.stderr == b"usage: key-broker-get <SERVICE>\n"
     )
+    request = run_stable(installed, "key-broker-request", env=env)
+    assert request.returncode == 2
     verb = run_stable(installed, "keysteward", env=env)
     assert verb.returncode == 2
 

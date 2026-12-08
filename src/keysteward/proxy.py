@@ -202,8 +202,15 @@ def _nests_deeper(value: object, allowed: int) -> bool:
     return any(_nests_deeper(item, allowed - 1) for item in items)
 
 
-def parse_request_header(line: bytes, limits: ProxyLimits) -> RequestHeader:
-    """The request header, or `Malformed` naming why not. The line is already bounded."""
+def parse_request_header(
+    line: bytes, limits: ProxyLimits, version: int = 1
+) -> RequestHeader:
+    """The request header, or `Malformed` naming why not. The line is already bounded.
+
+    With `version=1` the 0.1 shapes (the `get` line, the control verbs) parse as
+    before; with `version=2` only the `request` shape parses, so the socket server
+    can refuse anything else as malformed without mistaking it for an old verb.
+    """
     try:
         parsed = json.loads(line)
     except RecursionError:
@@ -214,14 +221,16 @@ def parse_request_header(line: bytes, limits: ProxyLimits) -> RequestHeader:
         raise Malformed("the header line is not an object")
     if _nests_deeper(parsed, MAX_NESTING):
         raise Malformed("the header line is nested too deeply")
-    if parsed.get("v") != 1 or isinstance(parsed.get("v"), bool):
-        raise Malformed("the header line has no version 1")
+    if parsed.get("v") != version or isinstance(parsed.get("v"), bool):
+        raise Malformed(f"the header line has no version {version}")
     keys = set(parsed)
-    if keys == {"v", "service"}:
-        return RequestHeader("get", service=_text(parsed["service"], "service"))
+    if version == 1:
+        if keys == {"v", "service"}:
+            return RequestHeader("get", service=_text(parsed["service"], "service"))
+        op = parsed.get("op")
+        if op in ("load", "stop", "status") and keys == {"v", "op"}:
+            return RequestHeader(op)
     op = parsed.get("op")
-    if op in ("load", "stop", "status") and keys == {"v", "op"}:
-        return RequestHeader(op)
     if op != "request" or keys != {
         "v",
         "op",
@@ -293,6 +302,11 @@ def check_request(header: RequestHeader, config: Config) -> ProxyService:
     allowed = {*BUILT_IN_HEADERS, *(name.lower() for name in proxy.pass_headers)}
     seen: Set[str] = set()
     for name, value in header.headers:
+        # A case fold maps some non-ASCII letters onto ASCII ones (the Kelvin sign
+        # lowers to "k"), so a name is judged only when it is ASCII; the upstream
+        # request could not carry it anyway.
+        if not name.isascii():
+            raise Refusal("malformed", "a header name is not allowed")
         lowered = name.lower()
         if lowered in seen:
             raise Refusal("malformed", "a header is repeated")
@@ -513,15 +527,54 @@ def system_resolver(host: str, port: int) -> List[str]:
     return [str(entry[4][0]) for entry in found]
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _usable_ipv4(address: ipaddress.IPv4Address) -> bool:
+    return address.is_global and not any(
+        (
+            address.is_private,
+            address.is_reserved,
+            address.is_loopback,
+            address.is_link_local,
+            address.is_multicast,
+            address.is_unspecified,
+        )
+    )
+
+
 def usable_address(text: str) -> bool:
-    """A public unicast address; loopback, private, link-local and the rest are not."""
+    """A public unicast address; loopback, private, link-local and the rest are not.
+
+    `is_reserved` covers `::/8`, so the deprecated IPv4-compatible `::a.b.c.d` and
+    the translated `::ffff:0:a.b.c.d` forms are refused whatever they embed. A
+    well-known NAT64 address is judged by the IPv4 address it reaches.
+    """
     try:
         address = ipaddress.ip_address(text.split("%", 1)[0])
     except ValueError:
         return False
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        address = address.ipv4_mapped
-    return address.is_global and not address.is_multicast
+    if isinstance(address, ipaddress.IPv4Address):
+        return _usable_ipv4(address)
+    if address.ipv4_mapped is not None:
+        return _usable_ipv4(address.ipv4_mapped)
+    if address in _NAT64:
+        return _usable_ipv4(ipaddress.IPv4Address(int(address) & 0xFFFFFFFF))
+    if address.sixtofour is not None and not _usable_ipv4(address.sixtofour):
+        return False
+    if address.teredo is not None and not _usable_ipv4(address.teredo[1]):
+        return False
+    return address.is_global and not any(
+        (
+            address.is_private,
+            address.is_reserved,
+            address.is_loopback,
+            address.is_link_local,
+            address.is_site_local,
+            address.is_multicast,
+            address.is_unspecified,
+        )
+    )
 
 
 def tls_context() -> ssl.SSLContext:
@@ -786,6 +839,11 @@ class ProxyHandler:
             total=limits.per_hour, per_service=limits.per_service_per_minute
         )
 
+    @property
+    def limits(self) -> ProxyLimits:
+        """The limits this handler enforces; the server reuses them for its reads."""
+        return self._config.limits
+
     def handle(
         self,
         header: RequestHeader,
@@ -795,8 +853,13 @@ class ProxyHandler:
         tool: str,
         pid: int,
         ppid: int = 0,
+        still_open: Optional[Callable[[], bool]] = None,
     ) -> Outcome:
-        """Answers one request on `out` and returns what happened."""
+        """Answers one request on `out` and returns what happened.
+
+        `still_open` is the server's own judgement that it is neither stopping
+        nor past its cap; `None` means the caller has no such state.
+        """
         started = self._clock()
         outcome = Outcome()
         service = header.service if header.service in self._config.services else "-"
@@ -807,7 +870,7 @@ class ProxyHandler:
         try:
             proxy = check_request(header, self._config)
             path = path_without_query(header.path)
-            self._run(header, proxy, stream, out, tool, outcome)
+            self._run(header, proxy, stream, out, tool, outcome, still_open)
         except Refusal as refusal:
             outcome.result = refusal.code
             self._answer_code(out, refusal.code)
@@ -842,25 +905,27 @@ class ProxyHandler:
         out: Sink,
         tool: str,
         outcome: Outcome,
+        still_open: Optional[Callable[[], bool]],
     ) -> None:
         limits = self._config.limits
-        if not self._rate.admit(header.service):
-            raise Refusal("limit", "request rate")
-        key = self._table.get(header.service)
-        if key is None:
-            raise Refusal("not-loaded")
-        try:
-            body = stream.read_exact(
-                header.body_len, limits.idle_seconds, limits.total_seconds
-            )
-        except Malformed:
-            raise Refusal("malformed", "the body did not arrive") from None
-        outcome.request_bytes = len(body)
-        address = self._address(proxy)
+        # The slot is taken before the body is read, so one tool cannot hold every
+        # handler thread in the body phase; the key is read only just before the send.
         if not self._slots.acquire(tool):
             raise Refusal("limit", "upstream slots")
         try:
-            self._relay(header, proxy, key, body, address, out, outcome)
+            if not self._rate.admit(header.service):
+                raise Refusal("limit", "request rate")
+            if self._table.get(header.service) is None:
+                raise Refusal("not-loaded")
+            try:
+                body = stream.read_exact(
+                    header.body_len, limits.idle_seconds, limits.total_seconds
+                )
+            except Malformed:
+                raise Refusal("malformed", "the body did not arrive") from None
+            outcome.request_bytes = len(body)
+            address = self._address(proxy)
+            self._relay(header, proxy, body, address, out, outcome, still_open)
         finally:
             self._slots.release(tool)
 
@@ -879,15 +944,14 @@ class ProxyHandler:
         self,
         header: RequestHeader,
         proxy: ProxyService,
-        key: str,
         body: bytes,
         address: str,
         out: Sink,
         outcome: Outcome,
+        still_open: Optional[Callable[[], bool]],
     ) -> None:
         limits = self._config.limits
         deadline = self._clock() + limits.total_seconds
-        scanner = ReflectionScanner(key.encode())
         connection: Optional[UpstreamConnection] = None
         response: Optional[UpstreamResponse] = None
         holder = _Cutoff()
@@ -918,6 +982,14 @@ class ProxyHandler:
                 holder.set(connection)
                 if late.is_set() or self._clock() >= deadline:
                     raise Refusal("limit", "the total time passed")
+                # A request admitted before a stop or the cap must not send the
+                # key after it; this is the last check before the key leaves.
+                if still_open is not None and not still_open():
+                    raise Refusal("expired")
+                key = self._table.get(header.service)
+                if key is None:
+                    raise Refusal("not-loaded")
+                scanner = ReflectionScanner(key.encode())
                 response = connection.send(
                     header.method,
                     header.path,
