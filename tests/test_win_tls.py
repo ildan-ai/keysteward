@@ -19,7 +19,7 @@ from typing import Callable, List, Optional, Tuple
 import pytest
 
 from keysteward import config as cfg
-from keysteward import proxy_windows as px
+from keysteward import proxy as px
 from keysteward.table import KeyTable
 from winfakes import SENTINEL, USER_SID, RecordingSink, ScriptedSource
 

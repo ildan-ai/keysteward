@@ -14,7 +14,7 @@ from typing import Dict, Iterator, Mapping, Optional
 
 from keysteward.client import socket_path
 from keysteward.config import DEFAULT_LIMITS
-from keysteward.proxy_windows import (
+from keysteward.proxy import (
     HEADER_SECONDS,
     MAX_HEADER_LINE,
     WINDOWS_CODES,
