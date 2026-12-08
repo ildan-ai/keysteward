@@ -10,6 +10,7 @@ import pytest
 
 from keysteward import client
 from test_request_client import GOOD, SENTINEL, Stub, run
+from transport import socket_transport_only
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="the socket transport does not exist on Windows"
@@ -47,6 +48,7 @@ CHUNK_CASES = [
 ]
 
 
+@socket_transport_only
 @pytest.mark.parametrize("answer", HEAD_CASES)
 def test_a_hostile_answer_head_is_one_stderr_line_and_no_output(
     short_dir, monkeypatch, answer
@@ -58,6 +60,7 @@ def test_a_hostile_answer_head_is_one_stderr_line_and_no_output(
 
 
 @pytest.mark.parametrize("answer", CHUNK_CASES)
+@socket_transport_only
 def test_a_hostile_chunk_keeps_the_head_line_and_one_stderr_line(
     short_dir, monkeypatch, answer
 ):
@@ -132,6 +135,7 @@ class _Deaf(Stub):
         self._listener.close()
 
 
+@socket_transport_only
 def test_a_refusal_sent_before_the_body_is_read_still_reaches_the_client(
     short_dir, monkeypatch
 ):
@@ -158,6 +162,7 @@ def test_a_refusal_sent_before_the_body_is_read_still_reaches_the_client(
     assert handle.accepts == 1 and client.START_HINT
 
 
+@socket_transport_only
 def test_a_failed_connect_closes_its_socket(short_dir, monkeypatch):
     import gc
     import warnings

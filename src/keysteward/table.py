@@ -22,7 +22,8 @@ class KeyTable:
         return sorted(self._keys)
 
     def wipe(self) -> None:
-        for held in self._keys.values():
+        # A copy of the values, so a wipe on two threads at once cannot trip over a clear.
+        for held in list(self._keys.values()):
             for index in range(len(held)):
                 held[index] = 0
         self._keys.clear()

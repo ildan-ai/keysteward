@@ -13,18 +13,19 @@ import ctypes
 import ctypes.util
 import os
 import platform
-import shutil
 import signal
-import socket
 import struct
 import subprocess
 import sys
-import tempfile
-from typing import Optional
+import time
+import uuid
+from types import SimpleNamespace
+from typing import Callable, Optional
 
 import pytest
 
 from darwin_fakes import FakeConn, FakeKernel, make_inspector
+from keysteward import mach
 from keysteward.peer import base as pbase
 from keysteward.peer import darwin as pdarwin
 from test_broker import write_tool  # noqa: F401
@@ -38,6 +39,72 @@ TOOL_NAME = "my-llm-cli"
 TOOL_PID = 700
 PEER_PID = 701
 RECYCLE_SPAWN_LIMIT = 150000
+
+# The child sends one audited message to the service name on its command line,
+# then waits on stdin, so the parent holds its token while it stays alive.
+CHILD_CODE = (
+    "import sys; sys.path.insert(0, %r); from keysteward import mach; "
+    "k = mach.Mach(); kr, p = k.look_up(sys.argv[1]); "
+    "k.send(mach.Outgoing(dest=p, dest_right=mach.COPY_SEND, "
+    "msg_id=mach.MSG_HELLO), 2000); sys.stdin.buffer.read()"
+) % os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+
+# Like CHILD_CODE, but after its message the child waits for one byte on stdin and
+# then becomes another program that never sends.
+EXEC_CHILD_CODE = CHILD_CODE.replace("import sys;", "import os, sys;", 1).replace(
+    "sys.stdin.buffer.read()",
+    "sys.stdin.buffer.read(1); os.execv('/bin/sleep', ['sleep', '60'])",
+)
+
+
+def send_here(kernel, port) -> None:
+    """Send one audited message to the port from this process."""
+    out = mach.Outgoing(dest=port, dest_right=mach.COPY_SEND, msg_id=mach.MSG_HELLO)
+    assert kernel.send(out, 2000) == 0
+
+
+def send_from_child(kernel, port, code: str = CHILD_CODE) -> subprocess.Popen:
+    """Start a child that sends one audited message to the port's service name.
+
+    A bare port name means nothing to another process, so the receive right is
+    published under a fresh service name the child can look up. The name is
+    registered to this exact port, so the child's message reaches the caller's
+    receive. `code` is the program the child runs.
+    """
+    name = mach.service_name(f"/nonexistent/{uuid.uuid4().hex}")
+    if kernel.register(name, port) != 0:
+        pytest.skip("this session cannot register a Mach service name")
+    return subprocess.Popen(
+        [sys.executable, "-I", "-c", code, name], stdin=subprocess.PIPE
+    )
+
+
+def send_from_exec_child(kernel, port) -> subprocess.Popen:
+    """A child that sends one audited message, then waits to exec another program."""
+    return send_from_child(kernel, port, EXEC_CHILD_CODE)
+
+
+def token_of_next_message(send):
+    """The sender of one message sent to a fresh port, and a cleanup.
+
+    The sender is an object with a ``token`` attribute: the 32 audit token
+    bytes the kernel stamped on the received message's trailer.
+    """
+    kernel = mach.Mach()
+    port = kernel.new_port(mach.SERVICE_QUEUE_LIMIT, send_right=True)
+    try:
+        sent = send(kernel, port)
+        message = kernel.receive(port, 5000)
+    except BaseException:
+        kernel.destroy_port(port)
+        raise
+    if not isinstance(message, mach.Received) or message.token is None:
+        kernel.destroy_port(port)
+        pytest.fail("no audited message arrived on the fresh port")
+    sender = SimpleNamespace(token=struct.pack("=8I", *message.token))
+    if sent is not None:
+        sender.child = sent
+    return sender, lambda: kernel.destroy_port(port)
 
 
 def build_chain(monkeypatch, short_dir, peer_puniqueid: Optional[int] = None):
@@ -79,12 +146,11 @@ def recycle_pid_live(target: int) -> Optional[subprocess.Popen]:
 
 @mac_only
 def test_real_token_is_read_and_matches_this_process():
-    left, right = socket.socketpair()
+    sender, cleanup = token_of_next_message(send_here)
     try:
         inspector = pdarwin.DarwinInspector()
-        assert inspector.peer(left) == (os.getuid(), os.getpid())
-        raw = left.getsockopt(0, 6, 32)
-        assert struct.unpack("=8I", raw)[5] == os.getpid()
+        assert inspector.peer(sender) == (os.getuid(), os.getpid())
+        assert struct.unpack("=8I", sender.token)[5] == os.getpid()
         info = inspector.info(os.getpid())
         assert info is not None
         # The kernel reports the real Python executable inside its app bundle,
@@ -94,8 +160,7 @@ def test_real_token_is_read_and_matches_this_process():
         assert libproc.proc_pidpath(os.getpid(), buffer, 4096) > 0
         assert info.exec_path == buffer.value.decode()
     finally:
-        left.close()
-        right.close()
+        cleanup()
 
 
 @mac_only
@@ -126,32 +191,19 @@ def test_real_unique_id_struct_is_56_bytes_and_parent_link_holds():
 def test_real_recycled_pid_is_refused_measurement():
     """UNVERIFIED until the operator runs it with KS_MEASURE=1.
 
-    A live peer connects and stays until `peer` has read its audit token; it
-    then exits, a new process takes its pid, and `info` on the held identity
-    refuses it.
+    A live child sends one audited message and stays until `peer` has read its
+    audit token; it then exits, a new process takes its pid, and `info` on the
+    held identity refuses it.
     """
-    folder = tempfile.mkdtemp(dir="/tmp")
-    sock_path = os.path.join(folder, "broker.sock")
-    server = socket.socket(socket.AF_UNIX)
-    conn: Optional[socket.socket] = None
     child: Optional[subprocess.Popen] = None
     holder: Optional[subprocess.Popen] = None
+    cleanup: Optional[Callable[[], None]] = None
     try:
-        server.bind(sock_path)
-        server.listen(1)
-        server.settimeout(30)
-        child = subprocess.Popen(
-            [
-                sys.executable,
-                "-c",
-                f"import socket, sys; s = socket.socket(socket.AF_UNIX); "
-                f"s.connect({sock_path!r}); sys.stdin.buffer.read()",
-            ],
-            stdin=subprocess.PIPE,
-        )
-        conn, _ = server.accept()
+        sender, cleanup = token_of_next_message(send_from_child)
+        child = sender.child
         inspector = pdarwin.DarwinInspector()
-        assert inspector.peer(conn) == (os.getuid(), child.pid)
+        pid = struct.unpack("=8I", sender.token)[5]
+        assert inspector.peer(sender) == (os.getuid(), child.pid)
         assert child.poll() is None
         child.stdin.close()
         child.wait(timeout=30)
@@ -160,7 +212,7 @@ def test_real_recycled_pid_is_refused_measurement():
             pytest.skip("could not force a pid recycle in 150000 spawns")
         assert holder.poll() is None
         with pytest.raises(pbase.PidRace):
-            inspector.info(child.pid)
+            inspector.info(pid)
         print(platform.mac_ver(), sys.version)
     finally:
         if holder is not None:
@@ -175,10 +227,8 @@ def test_real_recycled_pid_is_refused_measurement():
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.wait(timeout=30)
-        if conn is not None:
-            conn.close()
-        server.close()
-        shutil.rmtree(folder, ignore_errors=True)
+        if cleanup is not None:
+            cleanup()
 
 
 @mac_only
@@ -276,3 +326,38 @@ def test_parent_link_with_the_wrong_unique_id_is_refused(monkeypatch, short_dir)
     kernel, verifier = build_chain(monkeypatch, short_dir)
     served = verifier.verify(FakeConn(PEER_PID))
     assert served.tool == "tool"
+
+
+@mac_only
+@measure
+def test_real_exec_bumps_the_pid_version_and_the_token_path_read_fails():
+    """UNVERIFIED until the operator runs it with KS_MEASURE=1.
+
+    A child sends one audited message, then execs another program. The path
+    read through the message's token names the program that sent it while the
+    child is unchanged and fails after the exec; a read by bare pid names the
+    new program, which is why the judgement reads by token.
+    """
+    sender, cleanup = token_of_next_message(send_from_exec_child)
+    child = sender.child
+    try:
+        inspector = pdarwin.DarwinInspector()
+        words = struct.unpack("=8I", sender.token)
+        before = inspector.path_of_token(words)
+        assert before is not None
+        assert before == pdarwin.executable_path(child.pid)
+        child.stdin.write(b"x")
+        child.stdin.flush()
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if (pdarwin.executable_path(child.pid) or "").endswith("/sleep"):
+                break
+            time.sleep(0.05)
+        assert (pdarwin.executable_path(child.pid) or "").endswith("/sleep")
+        assert inspector.path_of_token(words) is None
+        print(platform.mac_ver(), sys.version)
+    finally:
+        child.kill()
+        child.wait(timeout=30)
+        child.stdin.close()
+        cleanup()

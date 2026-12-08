@@ -8,7 +8,7 @@ import socket
 import stat
 import threading
 import time
-from typing import Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from keysteward import proxy as px
 from keysteward.errors import BrokerError
@@ -107,6 +107,7 @@ class Server:
         )
         self._suppressed_logged = float("-inf")
         self._stopping = False
+        self.failed = threading.Event()  # set when the serving thread gave up for good
         self._lock = threading.Lock()
         self._inode = -1
         self._lock_fd = -1
@@ -283,6 +284,28 @@ class Server:
             and parsed.get("op") == "request"
         )
 
+    def _refusal_payload(
+        self,
+        service: str,
+        pid: int,
+        tool: str,
+        code: str,
+        field: Optional[str] = None,
+        reason: Optional[str] = None,
+    ) -> bytes:
+        """Builds a refusal answer under the refusal bounds."""
+        reply: Dict[str, object] = {"ok": False, "code": code}
+        if reason is not None:
+            reply["reason"] = reason
+        if code in REFUSAL_CODES and not self._refusals.admit("refusal"):
+            # A flood of bad requests is answered, but neither audited line by
+            # line nor allowed to fill the log; one summary line says so.
+            reply["code"] = "rate-limited"
+            self._note_suppressed()
+        else:
+            self._audit(service, pid, tool, code, field)
+        return json.dumps(reply).encode() + b"\n"
+
     def _refuse(
         self,
         conn: socket.socket,
@@ -294,20 +317,9 @@ class Server:
         reason: Optional[str] = None,
     ) -> None:
         """Sends a refusal answer under the refusal bounds, then drains."""
-        reply: Dict[str, object] = {"ok": False, "code": code}
-        if reason is not None:
-            reply["reason"] = reason
-        if code in REFUSAL_CODES and not self._refusals.admit("refusal"):
-            # A flood of bad requests is answered, but neither audited line by
-            # line nor allowed to fill the log; one summary line says so.
-            reply["code"] = "rate-limited"
-            self._note_suppressed()
-        else:
-            self._audit(service, pid, tool, code, field)
+        payload = self._refusal_payload(service, pid, tool, code, field, reason)
         try:
-            SocketEndpoint(conn).write(
-                json.dumps(reply).encode() + b"\n", px.WRITE_SECONDS
-            )
+            SocketEndpoint(conn).write(payload, px.WRITE_SECONDS)
         except OSError:
             return
         limit = (
@@ -345,9 +357,11 @@ class Server:
                 return
             drained += len(chunk)
 
-    def _serve_request(
-        self, conn: socket.socket, stream: px.Stream, line: bytes
-    ) -> None:
+    def _sink(self, conn: Any) -> px.Sink:
+        """The connection as a Sink the proxy handler writes through."""
+        return SocketEndpoint(conn)
+
+    def _serve_request(self, conn: Any, stream: px.Stream, line: bytes) -> None:
         """The v2 proxy request: every refusal before any upstream connection."""
         assert self._proxy is not None
         handler = self._proxy
@@ -388,7 +402,7 @@ class Server:
             handler.handle(
                 header,
                 stream,
-                SocketEndpoint(conn),
+                self._sink(conn),
                 tool=tool,
                 pid=verdict.pid,
                 still_open=lambda: (
@@ -403,40 +417,45 @@ class Server:
 
     def _serve_get(self, conn: socket.socket, line: bytes) -> None:
         try:
-            service, code, pid, tool, value, field = self._decide(conn, line)
-            if (
-                value is None
-                and code in REFUSAL_CODES
-                and not self._refusals.admit("refusal")
-            ):
-                # A flood of bad requests is answered, but neither audited line by
-                # line nor allowed to fill the log; one summary line says so.
-                code = "rate-limited"
-                self._note_suppressed()
-            elif value is not None:
-                # An ok line followed by an expired line for the same pid means the
-                # cap passed during the reply and the value was withheld at the send.
-                self._audit(service, pid, tool, "ok")
-            else:
-                self._audit(service, pid, tool, code, field)
-            if value is not None:
-                reply: Dict[str, object] = {"ok": True, "value": value}
-            else:
-                reply = {"ok": False, "code": code}
-            payload = json.dumps(reply).encode() + b"\n"
-            if value is not None and (
-                self._stopping or self._elapsed() >= self._max_seconds
-            ):
-                # Judged last, after the reply is built: logging and serializing take
-                # time, and nothing but the send follows this check.
-                payload = json.dumps({"ok": False, "code": "expired"}).encode() + b"\n"
-                self._audit(service, pid, "none", "expired")
+            payload = self._get_payload(conn, line)
             conn.sendall(payload)
             self._discard_unread(conn)
         except OSError:
             pass
         finally:
             conn.close()
+
+    def _get_payload(self, conn: Any, line: bytes) -> bytes:
+        """Decides a get request, audits it and builds the answer bytes."""
+        service, code, pid, tool, value, field = self._decide(conn, line)
+        if (
+            value is None
+            and code in REFUSAL_CODES
+            and not self._refusals.admit("refusal")
+        ):
+            # A flood of bad requests is answered, but neither audited line by
+            # line nor allowed to fill the log; one summary line says so.
+            code = "rate-limited"
+            self._note_suppressed()
+        elif value is not None:
+            # An ok line followed by an expired line for the same pid means the
+            # cap passed during the reply and the value was withheld at the send.
+            self._audit(service, pid, tool, "ok")
+        else:
+            self._audit(service, pid, tool, code, field)
+        if value is not None:
+            reply: Dict[str, object] = {"ok": True, "value": value}
+        else:
+            reply = {"ok": False, "code": code}
+        payload = json.dumps(reply).encode() + b"\n"
+        if value is not None and (
+            self._stopping or self._elapsed() >= self._max_seconds
+        ):
+            # Judged last, after the reply is built: logging and serializing take
+            # time, and nothing but the send follows this check.
+            payload = json.dumps({"ok": False, "code": "expired"}).encode() + b"\n"
+            self._audit(service, pid, "none", "expired")
+        return payload
 
     def _note_suppressed(self) -> None:
         now = time.monotonic()
@@ -459,7 +478,7 @@ class Server:
             pass
 
     def _decide(
-        self, conn: socket.socket, line: bytes
+        self, conn: Any, line: bytes
     ) -> Tuple[str, str, int, str, Optional[str], Optional[str]]:
         """(service, code, peer pid, tool matched, value, audit field).
 

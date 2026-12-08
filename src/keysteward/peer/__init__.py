@@ -48,8 +48,16 @@ def make_inspector(
         try:
             return DarwinInspector()
         except BrokerError as exc:
-            # A missing symbol or token option serves nobody on this system.
+            # A missing symbol serves nobody on this system.
             return NoInspector(str(exc), refusal_why="symbol")
+        except Exception as exc:
+            # Every failure to build the inspector must refuse to serve
+            # before any key is read.
+            return NoInspector(
+                f"the macOS peer check could not start "
+                f"({type(exc).__name__}: {exc}); refusing to serve",
+                refusal_why="inspector",
+            )
     return NoInspector()
 
 

@@ -44,6 +44,7 @@ from test_broker import (
     write_tool,
 )
 from test_win_config import BASE as WINDOWS_BASE
+from transport import socket_transport_only
 from winfakes import FakeWin32
 
 if sys.platform != "win32":
@@ -464,6 +465,7 @@ def serve_in_process(
     return daemon.main(["--config", str(config)]), answers
 
 
+@socket_transport_only
 def test_a_config_of_seven_and_three_limits_the_served_broker(monkeypatch, short_dir):
     config = write_config(short_dir, **{HOUR_KEY: 7, MINUTE_KEY: 3})
     requests = [FIRST] * 4 + [FIVE[1]] * 3 + [FIVE[2]] + [FIVE[3]]
@@ -474,6 +476,7 @@ def test_a_config_of_seven_and_three_limits_the_served_broker(monkeypatch, short
     assert refused == [False] * 3 + [True] + [False] * 4 + [True]
 
 
+@socket_transport_only
 def test_the_status_line_after_a_served_run_shows_the_spent_budget(
     monkeypatch, short_dir, capsys
 ):
@@ -689,7 +692,7 @@ def test_start_prints_the_default_limits_after_the_tools_and_before_the_launch(
         e
         for e in events
         if e[0] != "out"
-        or not (e[1].startswith(("  socket: ", "  log: ", "  status: ")))
+        or not (e[1].startswith(("  socket: ", "  log: ", "  status: ", "  service: ")))
         and e[1] != "paths this start will use:"
     ]
     assert rest == [
@@ -1143,6 +1146,7 @@ def client_error(short_dir: Path, monkeypatch, code: str) -> str:
 
 
 @pytest.mark.parametrize("code", REFUSED_CODES)
+@socket_transport_only
 def test_a_refusal_prints_the_code_and_never_the_start_hint(
     short_dir, monkeypatch, code
 ):
@@ -1153,6 +1157,7 @@ def test_a_refusal_prints_the_code_and_never_the_start_hint(
 
 
 @pytest.mark.parametrize("code", RESTART_CODES)
+@socket_transport_only
 def test_a_missing_key_prints_the_code_and_the_start_hint(short_dir, monkeypatch, code):
     text = client_error(short_dir, monkeypatch, code)
     assert text == f"key broker holds no usable key ({code}); {client.START_HINT}"

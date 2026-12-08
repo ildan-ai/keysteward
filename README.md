@@ -12,14 +12,14 @@ Status: 0.2.0. macOS and Linux serve; Windows does not serve in this release and
 
 Command line tools that call model APIs, cloud APIs or other services want an API key. The usual answers all leave the key somewhere a stray process can read it: a dotfile, a shell export, a project `.env`, a config the tool wrote for itself.
 
-keysteward keeps the key in one process and answers a one-line request on a private Unix socket, either by making the call for the program (proxy mode) or by returning the key (get mode). The key is never on disk. It asks the operating system who is calling, and it answers only a process whose program is on your list. When the cap passes, or the daemon is stopped, the keys are overwritten and nothing can read them until you start it again.
+keysteward keeps the key in one process and answers a one-line request on a private Unix socket on Linux and over a Mach service on macOS, either by making the call for the program (proxy mode) or by returning the key (get mode). The key is never on disk. It asks the operating system who sent each request, and it answers only a process whose program is on your list. When the cap passes, or the daemon is stopped, the keys are overwritten and nothing can read them until you start it again.
 
 ## What it is, and what it is not
 
 It is:
 
 - A local daemon, started by you, in a plain terminal, with one approval prompt from your password manager.
-- A peer check on every request: the kernel names the calling process, and the caller or an ancestor within a fixed depth must run a program on your list, by its real path, owned by you and writable by no one else, and a program may ask only for the services it is listed for.
+- A peer check on every request: the kernel names the sending process of each request, and the caller or an ancestor within a fixed depth must run a program on your list, by its real path, owned by you and writable by no one else, and a program may ask only for the services it is listed for.
 - Fail closed: no listed tool, a changed file, an interpreter flag that runs other code, or an injection variable in the environment means no key.
 - Zero runtime dependencies. It uses only the Python standard library.
 

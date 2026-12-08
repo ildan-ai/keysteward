@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import pytest
 
@@ -21,6 +21,7 @@ from keysteward import config as cfg
 from keysteward.errors import BrokerError
 from keysteward.peer import base as pbase
 from keysteward.peer import darwin as pdarwin
+from mach_support import MachRig
 from test_broker import (
     FIVE,
     SANCTIONED_BODY,
@@ -703,18 +704,30 @@ def live(short_dir):
         )
     )
     tool.chmod(0o755)
-    rig = Rig(
-        short_dir,
-        pbase.PeerVerifier(
-            pdarwin.DarwinInspector(),
-            {"alpha": str(tool)},
-            os.getuid(),
-        ),
-        scopes={"alpha": tuple(FIVE)},
-        name="isolated-live",
+    verifier = pbase.PeerVerifier(
+        pdarwin.DarwinInspector(),
+        {"alpha": str(tool)},
+        os.getuid(),
     )
-    yield rig, tool
-    rig.server.stop()
+    if ON_MAC:
+        rig: Any = MachRig(
+            short_dir,
+            verifier=verifier,
+            services=FIVE,
+            scopes={"alpha": tuple(FIVE)},
+            get_services=FIVE,
+        )
+        yield rig, tool
+        rig.stop()
+    else:
+        rig = Rig(
+            short_dir,
+            verifier,
+            scopes={"alpha": tuple(FIVE)},
+            name="isolated-live",
+        )
+        yield rig, tool
+        rig.server.stop()
 
 
 def _pinned_env():
@@ -750,16 +763,17 @@ def test_the_same_swapped_venv_is_accepted_once_the_operator_names_it(live, shor
     rig, tool = live
     venv = short_dir / "named"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    named = Rig(
+    named = MachRig(
         short_dir,
-        pbase.PeerVerifier(
+        verifier=pbase.PeerVerifier(
             pdarwin.DarwinInspector(),
             {"alpha": str(tool)},
             os.getuid(),
             interpreters=(str(venv / "bin" / "python3"),),
         ),
+        services=FIVE,
         scopes={"alpha": tuple(FIVE)},
-        name="named-live",
+        get_services=FIVE,
     )
     try:
         path = f"{venv / 'bin'}:{os.environ['PATH']}"
@@ -769,7 +783,7 @@ def test_the_same_swapped_venv_is_accepted_once_the_operator_names_it(live, shor
         elsewhere = f"{other / 'bin'}:{os.environ['PATH']}"
         assert run_as(named, [str(tool)], {"PATH": elsewhere}) == "peer-refused"
     finally:
-        named.server.stop()
+        named.stop()
 
 
 def _owner_and_mode(path: str) -> str:

@@ -2,8 +2,9 @@
 
 Started by `keysteward start`. It reads the configured items from the password
 manager with one `op inject` call (one approval prompt), holds them in process
-memory only, and answers one-line JSON requests on a Unix socket until the hour
-cap. Exit status: 0 clean stop, 2 refused to start or could not read the keys.
+memory only, and answers one-line JSON requests over a Unix socket (Linux) or a
+Mach service (macOS) until the hour cap. Exit status: 0 clean stop, 2 refused to
+start or could not read the keys.
 """
 
 from __future__ import annotations
@@ -30,9 +31,18 @@ from keysteward.ratelimit import read_limiter
 from keysteward.rotating_log import RotatingLog, follow_stdio
 from keysteward.runners import make_op_checker
 from keysteward.server import Server, run_until_done
+from keysteward.server_mach import MachServer
 from keysteward.table import KeyTable
 
 KEY_BROKER_READY_FD = "KEY_BROKER_READY_FD"
+
+# Exit status when the server gave up while the daemon was serving.
+SERVER_FAILED_EXIT = 3
+
+
+def server_class(platform: str) -> "type[Server]":
+    """The server kind the platform answers requests through."""
+    return MachServer if platform == "darwin" else Server
 
 
 def _stamp() -> str:
@@ -92,6 +102,22 @@ def _own_log() -> Optional[RotatingLog]:
     return RotatingLog(path, on_reopen=follow_stdio)
 
 
+def _wait_for_stop(stop: threading.Event, server: Server, seconds: float) -> bool:
+    """Wait up to `seconds`; True as soon as a stop was asked for or the server gave up.
+
+    Polled in short slices so a server that failed ends the daemon at once, not at
+    the next heartbeat.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        if stop.is_set() or server.failed.is_set():
+            return True
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return False
+        stop.wait(min(left, 0.25))
+
+
 def main(argv: List[str]) -> int:
     global _sink
     _send_ready_on_fd()
@@ -130,7 +156,7 @@ def main(argv: List[str]) -> int:
         limiter = read_limiter(
             config.max_reads_per_hour, config.max_reads_per_service_per_minute
         )
-        server = Server(
+        server = server_class(cfg.PLATFORM)(
             table,
             PeerVerifier(
                 inspector,
@@ -168,6 +194,14 @@ def main(argv: List[str]) -> int:
         if server is not None:
             server.stop()
         return 2
+    except OSError as exc:
+        # An error built from a message alone has no strerror; its text is the
+        # service name and the codes this code wrote, never a value.
+        _log(f"could not start: {exc.strerror or str(exc) or type(exc).__name__}")
+        table.wipe()
+        if server is not None:
+            server.stop()
+        return 2
     stop = threading.Event()
     for name in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(name, lambda *_: stop.set())
@@ -200,12 +234,13 @@ def main(argv: List[str]) -> int:
             "proxy serving "
             + ", ".join(name for name in config.services if name in config.proxies)
         )
+    assert server is not None
     try:
         run_until_done(
             server,
             elapsed=elapsed,
             max_seconds=config.max_seconds,
-            wait=stop.wait,
+            wait=lambda seconds: _wait_for_stop(stop, server, seconds),
             heartbeat=heartbeat,
         )
     finally:
@@ -215,7 +250,7 @@ def main(argv: List[str]) -> int:
         except OSError:
             pass
         _log("stopped")
-    return 0
+    return SERVER_FAILED_EXIT if server.failed.is_set() else 0
 
 
 if __name__ == "__main__":

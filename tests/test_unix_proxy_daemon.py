@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from mach_support import record_broker
 from test_broker import (
     BROKER_ARGV,
     SENTINEL,
@@ -99,7 +100,8 @@ def test_the_real_daemon_serves_a_proxy_service_to_a_sanctioned_program(short_di
     env["KEY_BROKER_CONFIG"] = str(config)
     env.pop("PYTHONPATH", None)
     daemon = subprocess.Popen(
-        [*BROKER_ARGV, "--config", str(config)],
+        # The argument vector start gives the daemon; the config rides in KEY_BROKER_CONFIG.
+        BROKER_ARGV,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=env,
@@ -110,6 +112,8 @@ def test_the_real_daemon_serves_a_proxy_service_to_a_sanctioned_program(short_di
         while time.monotonic() < deadline and not status.exists():
             time.sleep(0.1)
         assert status.exists(), "the daemon never wrote its status file"
+        if sys.platform == "darwin":
+            record_broker(env, daemon.pid)
         status_text = status.read_text()
         done = subprocess.run(
             [str(tool)],

@@ -208,6 +208,19 @@ class WalkRules(Protocol):
         ...
 
 
+# The longest path from a peer's argument vector that is resolved. A resolve of
+# many short names grows with the square of the length, and the vector is the
+# peer's to write; no file on a supported system has a longer name.
+ARGUMENT_PATH_MAX = 4096
+
+
+def resolve_argument_path(path: str) -> Optional[str]:
+    """The real path of an argument, or None when it is too long to name a file."""
+    if len(os.fsencode(path)) > ARGUMENT_PATH_MAX:
+        return None
+    return os.path.realpath(path)
+
+
 def is_trusted_program(program: str, uid: int, name: str) -> bool:
     try:
         check_trusted_path(program, uid, f"sanctioned tool {name}")
@@ -267,7 +280,9 @@ class PathRules:
                 if info.argv[:1] and info.argv[0].startswith("-"):
                     return _REFUSED
                 # A relative script path cannot be tied to a file safely.
-                return os.path.realpath(argument) if os.path.isabs(argument) else None
+                return (
+                    resolve_argument_path(argument) if os.path.isabs(argument) else None
+                )
             if argument not in allowed:
                 return _REFUSED
         return None

@@ -27,6 +27,7 @@ from test_broker import (
     SENTINEL,
     SRC,
 )
+from transport import socket_transport_only
 
 GOLDEN = json.loads((Path(__file__).parent / "golden" / "contract.json").read_text())
 SERVICE = "ALPHA_API_KEY"
@@ -59,6 +60,7 @@ def raw_exchange(path: str, payload: bytes) -> bytes:
     return data
 
 
+@socket_transport_only
 def test_the_request_line_is_pinned(monkeypatch):
     seen = []
 
@@ -176,6 +178,7 @@ def client_run(
         ("malformed", "malformed"),
     ],
 )
+@socket_transport_only
 def test_each_client_refusal_line_and_exit_code_is_pinned(short_dir, code, key):
     path = short_dir / "c.sock"
     serve_one(path, GOLDEN["answers"][code].encode())
@@ -184,6 +187,7 @@ def test_each_client_refusal_line_and_exit_code_is_pinned(short_dir, code, key):
     assert result.stderr.decode() == GOLDEN["client_lines"][key] + "\n"
 
 
+@socket_transport_only
 def test_an_unreadable_answer_line_is_pinned(short_dir):
     path = short_dir / "c.sock"
     serve_one(path, b"not json\n")
@@ -191,12 +195,14 @@ def test_an_unreadable_answer_line_is_pinned(short_dir):
     assert result.stderr.decode() == GOLDEN["client_lines"]["unreadable"] + "\n"
 
 
+@socket_transport_only
 def test_the_client_line_with_no_broker_is_pinned(short_dir):
     result = client_run(short_dir / "none.sock")
     assert result.returncode == 1
     assert result.stderr.decode() == GOLDEN["client_lines"]["no-broker"] + "\n"
 
 
+@socket_transport_only
 def test_a_good_answer_prints_the_value_with_no_newline(short_dir):
     path = short_dir / "c.sock"
     serve_one(path, GOLDEN["answers"]["ok"].encode())

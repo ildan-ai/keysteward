@@ -10,7 +10,7 @@ import json
 import socket
 import sys
 from dataclasses import dataclass
-from typing import Dict, Iterator, List, Mapping, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from keysteward import client, config
 from keysteward.config import DEFAULT_LIMITS
@@ -20,6 +20,7 @@ from keysteward.proxy import (
     WINDOWS_CODES,
     Malformed,
     Refusal,
+    Source,
     Stream,
     parse_answer_line,
     read_answer_body,
@@ -110,6 +111,19 @@ def send(
         )
         + "\n"
     ).encode()
+    if config.PLATFORM == "darwin":
+        from keysteward import client_mach
+
+        try:
+            source = client_mach.open_request(line, body)
+        except RuntimeError as exc:
+            raise RequestError(str(exc)) from None
+        try:
+            return _answer(source, source.close)
+        except BaseException:
+            # As on the socket path: no way out leaves the two ports open.
+            source.close()
+            raise
     try:
         socket_path = client.socket_path()
     except RuntimeError as exc:
@@ -127,23 +141,26 @@ def send(
     except OSError:
         pass  # the broker may have refused before reading; go on to the answer
     try:
-        return _answer(conn)
+        return _answer(SocketSource(conn), conn.close)
     except BaseException:
         conn.close()
         raise
 
 
-def _answer(conn: socket.socket) -> Answer:
-    """The validated answer head; the chunks keep the socket open until read."""
-    stream = Stream(SocketSource(conn))
+def _answer(source: Source, close: Callable[[], None]) -> Answer:
+    """The validated answer head; the chunks keep the source open until read."""
+    stream = Stream(source)
     try:
         head = parse_answer_line(
             stream.read_line(MAX_HEADER_LINE, HEADER_SECONDS, FIRST_BYTE_SECONDS)
         )
     except (Malformed, RecursionError, ValueError, OSError, TimeoutError):
+        close()
         raise RequestError(UNREADABLE) from None
     if head.get("ok") is not True:
-        raise _refusal(head)
+        error = _refusal(head)
+        close()
+        raise error
     status, answered = head.get("status"), head.get("headers", {})
     if (
         isinstance(status, bool)
@@ -151,11 +168,12 @@ def _answer(conn: socket.socket) -> Answer:
         or not 100 <= status <= 599
         or not isinstance(answered, dict)
     ):
+        close()
         raise RequestError(UNREADABLE)
-    return Answer(head, _chunks(conn, stream))
+    return Answer(head, _chunks(close, stream))
 
 
-def _chunks(conn: socket.socket, stream: Stream) -> Iterator[bytes]:
+def _chunks(close: Callable[[], None], stream: Stream) -> Iterator[bytes]:
     try:
         yield from read_answer_body(
             stream, DEFAULT_LIMITS.response_bytes, CHUNK_SECONDS
@@ -167,7 +185,7 @@ def _chunks(conn: socket.socket, stream: Stream) -> Iterator[bytes]:
     except (OSError, TimeoutError):
         raise RequestError(UNREADABLE) from None
     finally:
-        conn.close()
+        close()
 
 
 def _usage(prog: str) -> str:

@@ -50,6 +50,7 @@ from keysteward.runners import base as rbase
 from keysteward.runners import darwin as rdarwin
 from keysteward.runners import linux as rlinux
 from launcher_support import Machine
+from transport import socket_transport_only
 
 if sys.platform != "win32":
     from ptyrun import run_in_terminal
@@ -58,12 +59,32 @@ REPO = Path(__file__).resolve().parent.parent
 SRC = REPO / "src" / "keysteward"
 BROKER_ARGV = [sys.executable, "-I", "-m", "keysteward.daemon"]
 
-# A child process cannot be given another measured set, so these tests wait until
-# Linux is measured there. They run on their own when Linux is added to the set.
-needs_a_served_platform = pytest.mark.skipif(
-    sys.platform.startswith("linux") and "linux" not in cfg.MEASURED_PLATFORMS,
-    reason="the daemon refuses to serve on Linux until the peer check is measured there",
+NO_PEERPIDFD_REASON = (
+    "this kernel has no SO_PEERPIDFD, so the daemon refuses to start; "
+    "the peer layer tests and the kernel refusal test cover it"
 )
+
+
+def lacks_peerpidfd() -> bool:
+    """True on a Linux kernel that cannot answer SO_PEERPIDFD (before Linux 6.5)."""
+    return sys.platform.startswith("linux") and not plinux._kernel_has_peerpidfd()
+
+
+def serving_gap() -> str:
+    """Why the daemon cannot serve on this host, or an empty string when it can."""
+    # A child process cannot be given another measured set, so these tests wait until
+    # Linux is measured there. They run on their own when Linux is added to the set.
+    if sys.platform.startswith("linux") and "linux" not in cfg.MEASURED_PLATFORMS:
+        return "the daemon refuses to serve on Linux until the peer check is measured there"
+    if lacks_peerpidfd():
+        return NO_PEERPIDFD_REASON
+    return ""
+
+
+needs_a_served_platform = pytest.mark.skipif(
+    bool(serving_gap()), reason=serving_gap() or "the daemon serves on this host"
+)
+needs_peerpidfd = pytest.mark.skipif(lacks_peerpidfd(), reason=NO_PEERPIDFD_REASON)
 
 
 def stable_argv(module: str, function: str) -> List[str]:
@@ -412,6 +433,7 @@ def test_the_status_file_carries_names_and_times_only(short_dir):
 
 
 @pytest.mark.parametrize("code", kserver.CODES)
+@socket_transport_only
 def test_the_client_stderr_carries_no_value_for_each_code(short_dir, code):
     path = short_dir / "c.sock"
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -448,6 +470,7 @@ def run_client(path: Path, service: str = "ALPHA_API_KEY", stdout=subprocess.PIP
     )
 
 
+@socket_transport_only
 def test_a_hostile_answer_cannot_put_text_on_the_client_stderr(short_dir):
     path = short_dir / "c.sock"
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -469,6 +492,7 @@ def test_a_hostile_answer_cannot_put_text_on_the_client_stderr(short_dir):
     assert SENTINEL.encode() not in result.stderr
 
 
+@socket_transport_only
 def test_the_client_prints_the_value_with_no_newline_to_a_pipe(rig, short_dir):
     server = rig()
     result = run_client(Path(server.path), "BRAVO_API_KEY")
@@ -508,6 +532,7 @@ def test_a_client_with_a_nested_config_exits_non_zero_without_a_traceback(
     assert b"nested too deeply" in result.stderr
 
 
+@socket_transport_only
 def test_the_client_works_inside_an_agent_session(rig):
     server = rig()
     env = {**os.environ, "CLAUDECODE": "1", "KEY_BROKER_SOCKET": server.path}
@@ -1589,7 +1614,7 @@ def test_off_macos_every_request_is_refused():
 
 # -------- real processes read through the kernel --------
 
-SANCTIONED_BODY = f"""#!{sys.executable} -I
+SOCKET_BODY = f"""#!{sys.executable} -I
 import json, os, socket, sys
 conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 conn.connect(os.environ["KEY_BROKER_SOCKET"])
@@ -1597,6 +1622,25 @@ conn.sendall(json.dumps({{"v": 1, "service": "ALPHA_API_KEY"}}).encode() + b"\\n
 data = conn.recv(4096)
 print(json.loads(data).get("code", "ok"))
 """
+
+# Over the Mach service the subject is how the service judges its caller, so the
+# script's own check of the answer's token is replaced by a permissive one; the
+# check itself is exercised by the client tests. The folder inserted is the one
+# that holds the package, because -I keeps PYTHONPATH out of the interpreter.
+MACH_BODY = f"""#!{sys.executable} -I
+import json, sys
+sys.path.insert(0, {str(SRC.parent)!r})
+from keysteward import client_mach
+client_mach.default_check = lambda: (lambda words: None)
+try:
+    client_mach.fetch("ALPHA_API_KEY")
+    print("ok")
+except RuntimeError as exc:
+    text = str(exc)
+    print(text[text.rfind("(") + 1 : -1] if text.endswith(")") else text)
+"""
+
+SANCTIONED_BODY = MACH_BODY if sys.platform == "darwin" else SOCKET_BODY
 
 
 @pytest.fixture
@@ -1606,19 +1650,29 @@ def live(short_dir):
     tool.parent.mkdir()
     tool.write_text(SANCTIONED_BODY)
     tool.chmod(0o755)
-    rig = Rig(
-        short_dir,
-        pbase.PeerVerifier(
-            pdarwin.DarwinInspector(),
-            {"my-llm-cli": str(tool)},
-            os.getuid(),
-            interpreters=(sys.executable,),
-            interpreter_roots=("/",),
-        ),
-        name="live",
+    verifier = pbase.PeerVerifier(
+        pdarwin.DarwinInspector(),
+        {"my-llm-cli": str(tool)},
+        os.getuid(),
+        interpreters=(sys.executable,),
+        interpreter_roots=("/",),
     )
-    yield rig, tool
-    rig.server.stop()
+    if ON_MAC:
+        from mach_support import MachRig
+
+        rig: Any = MachRig(
+            short_dir,
+            verifier=verifier,
+            services=FIVE,
+            scopes={"my-llm-cli": tuple(FIVE)},
+            get_services=FIVE,
+        )
+        yield rig, tool
+        rig.stop()
+    else:
+        rig = Rig(short_dir, verifier, name="live")
+        yield rig, tool
+        rig.server.stop()
 
 
 def run_as(rig: Rig, args: List[str], env_extra=None, stdin=None, cwd=None) -> str:
@@ -1667,8 +1721,11 @@ def test_the_client_run_by_hand_is_refused(live):
         check=False,
     )
     assert result.returncode == 1
-    assert b"peer-refused" in result.stderr
     assert result.stdout == b""
+    # On macOS the client judges the answer's audit token against the broker a
+    # start command recorded in its pid file; the test rig wrote no record, so
+    # the client refuses its own answer instead of naming a server code.
+    assert b"not come from the key broker" in result.stderr
 
 
 @mac_only
@@ -1871,6 +1928,7 @@ def test_launch_records_the_pid_only_after_the_ready_byte(short_dir, monkeypatch
     monkeypatch.setattr(cli.os, "pipe", fake_os_pipe)
     monkeypatch.setattr(cli, "_ps", fake_ps)
     monkeypatch.setattr(cli, "process_alive", lambda pid: True)
+    monkeypatch.setattr(pdarwin, "executable_path", lambda pid: "/usr/bin/python3")
     monkeypatch.setattr(cli.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(cli, "START_WAIT_SECONDS", 0)
 
@@ -1924,6 +1982,7 @@ def test_a_late_ready_byte_records_the_final_command_again(short_dir, monkeypatc
     monkeypatch.setattr(cli.os, "pipe", lambda: (read_end, os.dup(write_end)))
     monkeypatch.setattr(cli, "_ps", fake_ps)
     monkeypatch.setattr(cli, "process_alive", lambda pid: True)
+    monkeypatch.setattr(pdarwin, "executable_path", lambda pid: "/usr/bin/python3")
     monkeypatch.setattr(cli.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(cli, "READY_WAIT_SECONDS", 0.05)
     monkeypatch.setattr(cli, "START_POLL_SECONDS", 0.05)
@@ -2005,6 +2064,7 @@ def test_start_under_python_3_10_stops_with_one_line_naming_the_version(
     assert not (short_dir / "state").exists()
 
 
+@needs_a_served_platform
 def test_hardening_runs_before_the_first_read_of_1password(short_dir, monkeypatch):
     order: List[str] = []
     op = fake_op(short_dir, GOOD_OP)
@@ -2812,6 +2872,7 @@ def test_a_non_dumpable_client_is_refused(short_dir):
 
 
 @on_linux
+@needs_peerpidfd
 def test_the_real_kernel_names_the_peer_and_its_pidfd():
     inspector = plinux.LinuxInspector()
     left, right = socket.socketpair()

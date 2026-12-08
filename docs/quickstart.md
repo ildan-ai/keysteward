@@ -130,7 +130,7 @@ keysteward status
 keysteward stop
 ```
 
-`start` prints the listed programs and their paths, the limits in force, and the socket, log and status paths it will use. Each path carries its source: `default`, `config`, or `set by KEY_BROKER_SOCKET` (or `KEY_BROKER_LOG`, `KEY_BROKER_STATUS`) when a variable in your shell moved it. If a path is not where you expect, stop before you approve. It then starts the daemon in its own session so closing the terminal does not stop it. It prints `serving STAND-IN values` in the log. `status` prints a `fresh:` line and a `budget:` line (reads used in the last hour and, per service, in the last minute, as of the last beat) and exits 0 when fresh, 1 when stale, 2 when nothing is running; on 1 and 2 it prints the start hint. Once the log has rotated, `status` also prints a `log:` line with the number of rotated files and the bytes they and the active file hold, and a `warning:` line when that total passes 1 GiB.
+`start` prints the listed programs and their paths, the limits in force, and the socket, log and status paths it will use (and, on macOS, the Mach service name). Each path carries its source: `default`, `config`, or `set by KEY_BROKER_SOCKET` (or `KEY_BROKER_LOG`, `KEY_BROKER_STATUS`) when a variable in your shell moved it. If a path is not where you expect, stop before you approve. It then starts the daemon in its own session so closing the terminal does not stop it. It prints `serving STAND-IN values` in the log. `status` prints a `fresh:` line and a `budget:` line (reads used in the last hour and, per service, in the last minute, as of the last beat) and exits 0 when fresh, 1 when stale, 2 when nothing is running; on 1 and 2 it prints the start hint. Once the log has rotated, `status` also prints a `log:` line with the number of rotated files and the bytes they and the active file hold, and a `warning:` line when that total passes 1 GiB.
 
 The log rotates by size. When the next line would take the active file past 10 MiB, the daemon renames it to a numbered sibling (`key-broker.log.000001`, then `.000002`, and so on) and opens a new file with the same mode, and the first line of the new file names the file that holds the lines before it. Every line is kept: the broker never deletes or compresses a rotated file. Removing old ones once you have read them is your act. On Windows the service does the same to `audit.log` in the state folder.
 
@@ -174,7 +174,7 @@ Stop signals only the process the pid file names, and only after checking that i
 | Name | Default | Purpose |
 | --- | --- | --- |
 | `KEY_BROKER_CONFIG` | `~/.config/key-broker/config.toml` | The config file. |
-| `KEY_BROKER_SOCKET` | `~/.local/state/key-broker/run/broker.sock` | The socket. The client reads this first, then the config's `socket` field. |
+| `KEY_BROKER_SOCKET` | `~/.local/state/key-broker/run/broker.sock` | The socket on Linux; the instance on macOS, where it names the service, the lock and the log folder and no socket file is made. The client reads this first, then the config's `socket` field. |
 | `KEY_BROKER_STATUS` | `~/.local/state/key-broker/status` | The status file the daemon rewrites every 30 seconds. |
 | `KEY_BROKER_LOG` | `~/Library/Logs/key-broker.log` on macOS, else under the state folder | The daemon log, rotated by size into numbered siblings. It never holds a value. |
 | `KEY_BROKER_STAND_IN_VALUE` | unset | Rehearsal mode. Set but empty is an error. |
