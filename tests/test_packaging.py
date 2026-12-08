@@ -17,6 +17,9 @@ from keysteward import errors as kerrors
 from keysteward import trust as ktrust
 from test_broker import REPO, SRC
 
+if sys.platform != "win32":
+    from ptyrun import run_in_terminal
+
 STABLE = {
     "keysteward": "keysteward.cli:main",
     "key-broker-get": "keysteward.client:console_main",
@@ -168,7 +171,13 @@ def test_every_stable_name_runs_from_the_installed_wheel(installed, tmp_path):
         assert (installed / "bin" / name).exists(), name
     status = run_stable(installed, "key-broker-status", env=env)
     assert status.returncode == 2 and b"key-broker-start" in status.stderr
-    stop = run_stable(installed, "key-broker-stop", env=env)
+    stop = run_in_terminal(
+        [str(installed / "bin" / "key-broker-stop")],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        check=False,
+    )
     assert stop.returncode == 0 and stop.stdout == b"no key broker is running\n"
     usage = run_stable(installed, "key-broker-get", env=env)
     assert (
@@ -199,7 +208,13 @@ def test_the_installed_client_refuses_to_write_to_a_terminal(installed, tmp_path
 
 def test_the_installed_start_refuses_inside_an_agent_session(installed, tmp_path):
     env = {**plain_env(tmp_path), "CLAUDECODE": "1"}
-    result = run_stable(installed, "key-broker-start", env=env)
+    result = run_in_terminal(
+        [str(installed / "bin" / "key-broker-start")],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        check=False,
+    )
     assert result.returncode == 1 and b"operator's act" in result.stderr
 
 

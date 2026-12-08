@@ -232,9 +232,15 @@ def start(version_info: Optional[Sequence[int]] = None) -> int:
         _say(refusal, err=True)
         return 1
     from keysteward import config as cfg
+    from keysteward import session
     from keysteward.errors import BrokerError
     from keysteward.ratelimit import HOUR_CEILING, SERVICE_MINUTE_CEILING
 
+    try:
+        session.verify_start()
+    except session.SessionRefusal as exc:
+        _say(f"{refusal} (why={exc.why})", err=True)
+        return 1
     try:
         loaded = cfg.load_config(cfg.config_path(None))
     except BrokerError as exc:
@@ -242,6 +248,11 @@ def start(version_info: Optional[Sequence[int]] = None) -> int:
         return 1
     if _in_agent_session(loaded.agent_env_markers):
         _say(refusal, err=True)
+        return 1
+    try:
+        session.verify_start(getattr(loaded, "agent_programs", ()))
+    except session.SessionRefusal as exc:
+        _say(f"{refusal} (why={exc.why})", err=True)
         return 1
     # The operator reads what will be trusted before any approval is asked for.
     _say("sanctioned tools this start will serve:")
@@ -437,12 +448,40 @@ def _tail(path: str, lines: int) -> str:
 
 
 def stop() -> int:
+    from keysteward import session
+    from keysteward.errors import BrokerError
+
     if _in_agent_session():
         _say(
             "refusing: stopping the key broker cuts key access for every tool; "
             "the operator runs it",
             err=True,
         )
+        return 1
+    refusal = (
+        "refusing: stopping the key broker cuts key access for every tool; "
+        "the operator runs it"
+    )
+    try:
+        session.verify_start()
+    except session.SessionRefusal as exc:
+        _say(f"{refusal} (why={exc.why})", err=True)
+        return 1
+    # A config that cannot be loaded leaves the built-in checks in force; the
+    # paths and the pid file below never depend on it.
+    loaded = None
+    try:
+        from keysteward import config as cfg
+
+        loaded = cfg.load_config(cfg.config_path(None))
+    except BrokerError:
+        loaded = None
+    try:
+        session.verify_start(
+            getattr(loaded, "agent_programs", ()) if loaded is not None else ()
+        )
+    except session.SessionRefusal as exc:
+        _say(f"{refusal} (why={exc.why})", err=True)
         return 1
     paths = _paths()
     record = read_pidfile(paths["pid"])

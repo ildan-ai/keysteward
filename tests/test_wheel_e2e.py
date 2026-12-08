@@ -12,6 +12,9 @@ import pytest
 from test_broker import SENTINEL, needs_a_served_platform, start_env, write_config
 from test_packaging import STABLE
 
+if sys.platform != "win32":
+    from ptyrun import run_in_terminal
+
 
 @pytest.mark.parametrize("name", list(STABLE))
 @pytest.mark.parametrize("flag", ["--help", "-h"])
@@ -59,13 +62,13 @@ def test_the_installed_wheel_starts_serves_a_listed_program_and_stops(
 ):
     env = env_for(short_dir, installed)
     tool = sanctioned_client(short_dir, installed)
-    started = subprocess.run(
-        [str(installed / "bin" / "key-broker-start")],
-        capture_output=True,
-        env=env,
-        timeout=60,
-    )
     try:
+        started = run_in_terminal(
+            [str(installed / "bin" / "key-broker-start")],
+            capture_output=True,
+            env=env,
+            timeout=60,
+        )
         assert started.returncode == 0, started.stderr
         asked = subprocess.run(
             [str(tool)], capture_output=True, text=True, env=env, timeout=60
@@ -90,7 +93,7 @@ def test_the_installed_wheel_starts_serves_a_listed_program_and_stops(
         assert "peer-refused" in direct.stderr
         assert SENTINEL not in direct.stderr
     finally:
-        stopped = subprocess.run(
+        stopped = run_in_terminal(
             [str(installed / "bin" / "key-broker-stop")],
             capture_output=True,
             env=env,
