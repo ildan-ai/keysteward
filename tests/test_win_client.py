@@ -439,8 +439,9 @@ def test_the_windows_usage_lists_the_verbs_and_the_other_systems_do_not(
 CONFIG_TEXT = f"""
 services = ["alpha"]
 user_sid = "{USER_SID}"
-[sanctioned]
-tool = '{TOOL}'
+[sanctioned.tool]
+path = '{TOOL}'
+services = ["alpha"]
 [proxy.alpha]
 host = "api.example.com"
 header = "Authorization"
@@ -488,7 +489,8 @@ def test_start_is_refused_for_a_marker_the_config_adds(
 ):
     config_file.write_text(
         CONFIG_TEXT.replace(
-            "[sanctioned]", 'agent_env_markers = ["MY_AGENT"]\n[sanctioned]'
+            "[sanctioned.tool]",
+            'agent_env_markers = ["MY_AGENT"]\n[sanctioned.tool]',
         )
     )
     monkeypatch.setenv("MY_AGENT", "1")

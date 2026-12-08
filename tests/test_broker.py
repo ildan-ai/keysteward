@@ -189,6 +189,8 @@ class Rig:
         name="run",
         services=FIVE,
         table=None,
+        scopes=None,
+        get_services=None,
     ):
         self.path = str(directory / name / "b.sock")
         self.lines: List[str] = []
@@ -203,6 +205,10 @@ class Rig:
             elapsed=lambda: self.elapsed_now[0],
             max_seconds=max_seconds,
             limiter=clock,
+            scopes=scopes if scopes is not None else {"my-llm-cli": tuple(services)},
+            get_services=(
+                get_services if get_services is not None else tuple(services)
+            ),
         )
         self.server.acquire()
         self.server.bind()
@@ -377,9 +383,11 @@ def test_no_value_in_a_log_line_status_repr_or_client_stderr_for_any_code(
     answers.append(refused.get("ALPHA_API_KEY"))
     limited = rig()
     answers += [limited.get("DELTA_API_KEY") for _ in range(13)]
+    proxy = rig(get_services=("BRAVO_API_KEY",))
+    answers.append(proxy.get("ALPHA_API_KEY"))
     codes = {a.get("code") for a in answers if not a["ok"]}
     assert codes == set(kserver.CODES)
-    everything = "\n".join(server.lines + refused.lines + limited.lines)
+    everything = "\n".join(server.lines + refused.lines + limited.lines + proxy.lines)
     everything += repr(server.table) + repr(server.server)
     status = short_dir / "status"
     kaudit.beat_writer(str(status), time.time, server.table.names, lambda: 1.0)()
@@ -584,6 +592,8 @@ def test_the_directory_is_0700_and_the_socket_0600_whatever_the_umask(short_dir)
             log=lambda _: None,
             elapsed=lambda: 0.0,
             max_seconds=10.0,
+            scopes={"my-llm-cli": FIVE},
+            get_services=FIVE,
         )
         server.acquire()
         server.bind()
@@ -608,6 +618,8 @@ def test_a_wider_existing_directory_is_tightened(short_dir):
         log=lambda _: None,
         elapsed=lambda: 0.0,
         max_seconds=10.0,
+        scopes={"my-llm-cli": FIVE},
+        get_services=FIVE,
     )
     server.acquire()
     server.stop()
@@ -624,6 +636,8 @@ def test_a_second_start_on_a_live_socket_refuses(rig, short_dir):
         log=lambda _: None,
         elapsed=lambda: 0.0,
         max_seconds=10.0,
+        scopes={"my-llm-cli": FIVE},
+        get_services=FIVE,
     )
     with pytest.raises(kerrors.BrokerError, match="another key broker"):
         second.acquire()
@@ -641,6 +655,8 @@ def test_a_second_start_is_refused_by_the_lock_before_any_socket_is_bound(short_
             log=lambda _: None,
             elapsed=lambda: 0.0,
             max_seconds=10.0,
+            scopes={"my-llm-cli": FIVE},
+            get_services=FIVE,
         )
 
     first = make()
@@ -666,6 +682,8 @@ def test_a_stale_socket_file_does_not_block_a_start(short_dir):
         log=lambda _: None,
         elapsed=lambda: 0.0,
         max_seconds=10.0,
+        scopes={"my-llm-cli": FIVE},
+        get_services=FIVE,
     )
     server.acquire()
     server.bind()
@@ -769,7 +787,12 @@ def toml_text(fields: Dict[str, Any]) -> str:
     for name, table in fields.items():
         if isinstance(table, dict):
             lines.append(f"[{name}]")
-            lines += [f"{k} = {toml_value(v)}" for k, v in table.items()]
+            for key, value in table.items():
+                if isinstance(value, dict):
+                    lines.append(f"[{name}.{key}]")
+                    lines += [f"{k} = {toml_value(v)}" for k, v in value.items()]
+                else:
+                    lines.append(f"{key} = {toml_value(value)}")
     return "\n".join(lines) + "\n"
 
 
@@ -782,12 +805,22 @@ def write_config_text(directory: Path, text: str) -> Path:
 
 def write_config(directory: Path, **fields) -> Path:
     tool = write_tool(directory)
-    config = {"services": list(FIVE), "sanctioned": {"my-llm-cli": str(tool)}, **fields}
+    services = fields.get("services", FIVE)
+    config = {
+        "services": list(services),
+        "get_services": fields.pop("get_services", list(services)),
+        "sanctioned": fields.pop(
+            "sanctioned",
+            {"my-llm-cli": {"path": str(tool), "services": list(services)}},
+        ),
+        **fields,
+    }
     return write_config_text(directory, toml_text(config))
 
 
 def test_a_cap_above_the_constant_is_refused(short_dir):
     assert cfg.MAX_RUN_HOURS == 14
+    # A valid 0.2 config: this test is about max_hours only, not the schema.
     with pytest.raises(kerrors.BrokerError, match="max_hours"):
         cfg.load_config(str(write_config(short_dir, max_hours=15)))
     config = cfg.load_config(str(write_config(short_dir, max_hours=14)))
@@ -838,9 +871,18 @@ BAD_CONFIGS = [
     ({"vault": "Private\n"}, "vault"),
     ({"vault": "V" * 129}, "vault"),
     ({"account": ""}, "account"),
-    ({"sanctioned": {"Curl": "/usr/bin/curl"}}, "sanctioned tool name"),
-    ({"sanctioned": {"my-llm-cli": "relative/my-llm-cli"}}, "absolute path"),
-    ({"sanctioned": {"my-llm-cli": {"nested": "/x"}}}, "absolute path"),
+    (
+        {"sanctioned": {"Curl": {"path": "/usr/bin/curl", "services": list(FIVE)}}},
+        "sanctioned tool name",
+    ),
+    (
+        {"sanctioned": {"my-llm-cli": "relative/my-llm-cli"}},
+        "must be a table with path and services",
+    ),
+    (
+        {"sanctioned": {"my-llm-cli": {"nested": "/x"}}},
+        "sanctioned.my-llm-cli needs path",
+    ),
     ({"sanctioned": {}}, "sanctioned must be"),
     ({"vault": "a}}b"}, "vault"),
     ({"max_hours": True}, "max_hours"),
@@ -860,7 +902,10 @@ def test_a_bad_config_is_refused_with_one_line(short_dir, fields, reason):
 def test_a_config_without_services_is_refused(short_dir):
     tool = write_tool(short_dir)
     path = write_config_text(
-        short_dir, toml_text({"sanctioned": {"my-llm-cli": str(tool)}})
+        short_dir,
+        toml_text(
+            {"sanctioned": {"my-llm-cli": {"path": str(tool), "services": list(FIVE)}}}
+        ),
     )
     with pytest.raises(kerrors.BrokerError, match="services"):
         cfg.load_config(str(path))
@@ -2034,6 +2079,8 @@ def test_a_path_that_is_a_regular_file_is_never_removed_by_a_start(short_dir):
         log=lambda _: None,
         elapsed=lambda: 0.0,
         max_seconds=10.0,
+        scopes={"my-llm-cli": FIVE},
+        get_services=FIVE,
     )
     server.acquire()
     try:

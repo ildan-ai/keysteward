@@ -116,6 +116,8 @@ def main(argv: List[str]) -> int:
             ),
             cfg.socket_path(config),
             services=config.services,
+            scopes=config.scopes,
+            get_services=config.get_services,
             log=_log,
             elapsed=elapsed,
             max_seconds=config.max_seconds,

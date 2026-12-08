@@ -17,7 +17,7 @@ from keysteward.peer import launch as plaunch
 from keysteward.peer import linux as plinux
 from keysteward.peer import none as pnone
 from launcher_support import OTHER_NS, Conn, Machine, write_launch_proc
-from test_broker import FakeInspector, Rig, write_tool
+from test_broker import FIVE, FakeInspector, Rig, write_tool
 
 
 @pytest.fixture
@@ -522,7 +522,12 @@ def test_a_macos_refusal_carries_no_reason(short_dir):
 
 
 def served(machine: Machine, short_dir: Path) -> Any:
-    return Rig(short_dir, machine.verifier(), name="audit")
+    return Rig(
+        short_dir,
+        machine.verifier(),
+        scopes={name: tuple(FIVE) for name in machine.sanctioned},
+        name="audit",
+    )
 
 
 def test_a_linux_peer_refusal_audits_its_reason_and_nothing_else(machine, short_dir):
@@ -575,7 +580,12 @@ def test_a_macos_refusal_audit_line_is_unchanged(short_dir):
     verifier = pbase.PeerVerifier(
         FakeInspector((os.getuid(), 10), table), {"example": str(tool)}, os.getuid()
     )
-    rig = Rig(short_dir, verifier, name="audit-mac")
+    rig = Rig(
+        short_dir,
+        verifier,
+        scopes={"example": tuple(FIVE)},
+        name="audit-mac",
+    )
     try:
         _, code, _, _, _, field = rig.server._decide(_ReplyConn(10))
         assert (code, field) == ("peer-refused", None)

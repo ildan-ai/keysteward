@@ -22,6 +22,7 @@ from keysteward.errors import BrokerError
 from keysteward.peer import base as pbase
 from keysteward.peer import darwin as pdarwin
 from test_broker import (
+    FIVE,
     SANCTIONED_BODY,
     FakeInspector,
     Rig,
@@ -709,6 +710,7 @@ def live(short_dir):
             {"alpha": str(tool)},
             os.getuid(),
         ),
+        scopes={"alpha": tuple(FIVE)},
         name="isolated-live",
     )
     yield rig, tool
@@ -756,6 +758,7 @@ def test_the_same_swapped_venv_is_accepted_once_the_operator_names_it(live, shor
             os.getuid(),
             interpreters=(str(venv / "bin" / "python3"),),
         ),
+        scopes={"alpha": tuple(FIVE)},
         name="named-live",
     )
     try:
