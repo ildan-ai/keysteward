@@ -519,7 +519,7 @@ def test_the_windows_limits_table_still_lowers_and_never_raises(tmp_path, window
 
 
 def test_the_windows_service_does_not_read_the_new_keys_or_the_factory():
-    for name in ("server_windows.py", "proxy_windows.py"):
+    for name in ("server_windows.py", "proxy.py"):
         text = (SRC / name).read_text()
         assert HOUR_KEY not in text and MINUTE_KEY not in text
         assert "read_limiter" not in text

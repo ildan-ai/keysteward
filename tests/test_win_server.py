@@ -8,7 +8,7 @@ from typing import List, Optional
 import pytest
 
 from keysteward import config as cfg
-from keysteward import proxy_windows as px
+from keysteward import proxy as px
 from keysteward import service_windows as sw
 from keysteward.errors import BrokerError
 from test_win_peer import ENTRY, INTERP, TOOL, facts

@@ -12,7 +12,7 @@ from keysteward import cli, client
 from keysteward import cli_windows as cliw
 from keysteward import client_windows as cw
 from keysteward import config as cfg
-from keysteward import proxy_windows as px
+from keysteward import proxy as px
 from keysteward import service_windows as sw
 from keysteward.errors import BrokerError
 from keysteward.winapi import service_sid

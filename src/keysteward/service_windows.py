@@ -24,7 +24,7 @@ from keysteward.backends.standin import load_stand_in
 from keysteward.errors import BrokerError
 from keysteward.harden import harden_windows
 from keysteward.peer.windows import RefuseAll, WindowsPeerVerifier
-from keysteward.proxy_windows import (
+from keysteward.proxy import (
     Connector,
     ProxyHandler,
     Resolver,

@@ -16,7 +16,7 @@ from typing import Callable, Dict, List, Optional, Tuple, Union
 from keysteward.config import ProxyLimits
 from keysteward.errors import BrokerError
 from keysteward.peer.windows import ENTRY, TOOL, USER, RefuseAll, WindowsPeerVerifier
-from keysteward.proxy_windows import (
+from keysteward.proxy import (
     HEADER_SECONDS,
     MAX_HEADER_LINE,
     Malformed,

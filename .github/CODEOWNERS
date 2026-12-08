@@ -8,7 +8,7 @@
 /src/keysteward/config.py           @mike-ildan
 /src/keysteward/server.py           @mike-ildan
 /src/keysteward/server_windows.py   @mike-ildan
-/src/keysteward/proxy_windows.py    @mike-ildan
+/src/keysteward/proxy.py            @mike-ildan
 /src/keysteward/service_windows.py  @mike-ildan
 /src/keysteward/client_windows.py   @mike-ildan
 /src/keysteward/winapi.py           @mike-ildan
