@@ -51,6 +51,9 @@ from keysteward.runners import darwin as rdarwin
 from keysteward.runners import linux as rlinux
 from launcher_support import Machine
 
+if sys.platform != "win32":
+    from ptyrun import run_in_terminal
+
 REPO = Path(__file__).resolve().parent.parent
 SRC = REPO / "src" / "keysteward"
 BROKER_ARGV = [sys.executable, "-I", "-m", "keysteward.daemon"]
@@ -1972,15 +1975,15 @@ def test_no_pid_file_written_on_eof_without_the_ready_byte(short_dir, monkeypatc
 def test_start_and_stop_run_with_a_stand_in_broker(short_dir):
     """The commands start, report and stop a stand-in broker that beats a status file."""
     env = start_env(short_dir)
-    started = subprocess.run(START_ARGV, capture_output=True, env=env, timeout=60)
     try:
+        started = run_in_terminal(START_ARGV, capture_output=True, env=env, timeout=60)
         assert started.returncode == 0, started.stderr
         assert b"serving" in started.stdout
         assert b"stand-in" in Path(env["KEY_BROKER_LOG"]).read_bytes().lower()
-        again = subprocess.run(START_ARGV, capture_output=True, env=env, timeout=60)
+        again = run_in_terminal(START_ARGV, capture_output=True, env=env, timeout=60)
         assert again.returncode == 1 and b"already running" in again.stderr
     finally:
-        stopped = subprocess.run(STOP_ARGV, capture_output=True, env=env, timeout=60)
+        stopped = run_in_terminal(STOP_ARGV, capture_output=True, env=env, timeout=60)
     assert stopped.returncode == 0 and b"stopped" in stopped.stdout
 
 

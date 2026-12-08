@@ -107,6 +107,10 @@ def main(argv: List[str]) -> int:
         cfg.refuse_in_agent_session(dict(os.environ))
         config = cfg.load_config(cfg.config_path(args.config))
         cfg.refuse_in_agent_session(dict(os.environ), config.agent_env_markers)
+        if os.environ.get("KEY_BROKER_STAND_IN_VALUE") is None:
+            from keysteward import session
+
+            session.verify_daemon(getattr(config, "agent_programs", ()))
         cfg.refuse_key_in_environment(dict(os.environ), config.services)
         # An unmeasured host must not hold keys at all, so the rule is checked
         # before any read.
