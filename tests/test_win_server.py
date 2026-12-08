@@ -69,6 +69,7 @@ class Service:
         self.clock = FakeClock()
         config = proxy_config(
             sanctioned={"example": TOOL},
+            scopes={"example": ("alpha", "beta")},
             max_seconds=max_hours * 3600.0,
         )
         self.upstream = upstream or FakeUpstream(
@@ -149,7 +150,9 @@ def test_a_user_process_that_took_the_pipe_name_makes_the_start_fail_loudly():
     win.pipe_taken = True
     server, _ = sw.build(
         win,
-        proxy_config(sanctioned={"example": TOOL}),
+        proxy_config(
+            sanctioned={"example": TOOL}, scopes={"example": ("alpha", "beta")}
+        ),
         environ=STAND_IN,
         audit=lambda line: None,
         measured=frozenset({"win32"}),
@@ -667,3 +670,25 @@ def test_a_flood_of_get_requests_is_answered_but_logged_by_a_single_summary_line
     new = svc.lines[before:]
     assert len([line for line in new if "result=proxy-only" in line]) == 30
     assert len([line for line in new if "audit suppressed" in line]) == 1
+
+
+class AdvanceOnConnect(FakeUpstream):
+    """A connector that pushes the clock past the service cap while connecting."""
+
+    svc = None
+
+    def __call__(self, proxy, address, limits):  # type: ignore[no-untyped-def]
+        self.svc.clock.advance(3600 + 1)
+        return super().__call__(proxy, address, limits)
+
+
+def test_the_cap_passing_during_the_upstream_connect_sends_no_key(service):
+    upstream = AdvanceOnConnect(FakeUpstreamResponse(200, [], [b"hello"]))
+    svc = service(max_hours=1, upstream=upstream)
+    upstream.svc = svc
+    load(svc)
+    conn = svc.talk(request_bytes())
+    assert upstream.sent == [], "the key went upstream after the cap"
+    assert answer(conn)["code"] == "expired", (
+        f"the answer was not expired: {answer(conn)!r}"
+    )

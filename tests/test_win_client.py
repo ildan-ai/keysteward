@@ -430,8 +430,8 @@ def test_the_windows_usage_lists_the_verbs_and_the_other_systems_do_not(
     monkeypatch.setattr(cfg, "PLATFORM", "darwin")
     cli.main(["--help"])
     other = capsys.readouterr().out
-    assert "request" not in other and "service" not in other
-    assert cli.main(["request", "alpha", "GET", "/x"]) == 2
+    assert "service" not in other and "request" in other
+    assert cli.main(["service"]) == 2
 
 
 # ------------------------------ start, stop, status --------------------------

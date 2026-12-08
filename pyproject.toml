@@ -39,6 +39,7 @@ key-broker-get = "keysteward.client:console_main"
 key-broker-start = "keysteward.cli:start_main"
 key-broker-stop = "keysteward.cli:stop_main"
 key-broker-status = "keysteward.cli:status_main"
+key-broker-request = "keysteward.client_request:console_main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

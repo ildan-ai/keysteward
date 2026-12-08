@@ -184,6 +184,7 @@ def build(
         elapsed=clock,
         max_seconds=config.max_seconds,
         limits=config.limits,
+        scopes=config.scopes,
         audit=sink,
     )
     return server, table

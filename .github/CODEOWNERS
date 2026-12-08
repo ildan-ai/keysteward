@@ -11,6 +11,7 @@
 /src/keysteward/proxy.py            @mike-ildan
 /src/keysteward/service_windows.py  @mike-ildan
 /src/keysteward/client_windows.py   @mike-ildan
+/src/keysteward/client_request.py   @mike-ildan
 /src/keysteward/winapi.py           @mike-ildan
 /src/keysteward/winapi_ctypes.py    @mike-ildan
 /src/keysteward/winproc.py          @mike-ildan
