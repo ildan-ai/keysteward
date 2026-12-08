@@ -8,7 +8,7 @@ import socket
 import stat
 import threading
 import time
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
 from keysteward.errors import BrokerError
 from keysteward.peer.base import PeerVerifier
@@ -22,7 +22,7 @@ MAX_REQUEST_BYTES = 512
 # Refused requests that are audited line by line; the rest are answered, not logged.
 REFUSALS_PER_MINUTE = 30
 REFUSALS_PER_HOUR = 600
-REFUSAL_CODES = ("malformed", "unknown-service", "peer-refused")
+REFUSAL_CODES = ("malformed", "unknown-service", "peer-refused", "proxy-only")
 # Open connections served at once; the next is dropped unread.
 MAX_CONCURRENT_HANDLERS = 16
 # Every code an answer can carry.
@@ -30,6 +30,7 @@ CODES = (
     "unknown-service",
     "not-loaded",
     "peer-refused",
+    "proxy-only",
     "rate-limited",
     "expired",
     "malformed",
@@ -46,6 +47,8 @@ class Server:
         path: str,
         *,
         services: Tuple[str, ...],
+        scopes: Mapping[str, Tuple[str, ...]],
+        get_services: Tuple[str, ...],
         log: Callable[[str], None],
         elapsed: Callable[[], float],
         max_seconds: float,
@@ -54,6 +57,10 @@ class Server:
         self._table = table
         self._verifier = verifier
         self._services = frozenset(services)
+        # What each listed tool may ask for, and what is handed out at all: the
+        # per-request decision reads only these, never the config.
+        self._scopes = {name: frozenset(items) for name, items in scopes.items()}
+        self._get_services = frozenset(get_services)
         self._path = path
         self._log = log
         self._elapsed = elapsed
@@ -261,6 +268,12 @@ class Server:
         if not verdict.allowed:
             why = f"why={verdict.why}" if verdict.why is not None else None
             return service, "peer-refused", verdict.pid, tool, None, why
+        # The scope is judged only for an allowed peer, so an unlisted process
+        # learns nothing about which services are get and which are proxy.
+        if service not in self._scopes.get(verdict.tool, frozenset()):
+            return service, "peer-refused", verdict.pid, tool, None, "why=scope"
+        if service not in self._get_services:
+            return service, "proxy-only", verdict.pid, tool, None, None
         limit = self._limiter.admit_why(service)
         if limit is not None:
             return service, "rate-limited", verdict.pid, tool, None, f"limit={limit}"

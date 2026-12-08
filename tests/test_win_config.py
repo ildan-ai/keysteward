@@ -1,6 +1,7 @@
 """The Windows config: the user SID, the per-service proxy tables and their limits."""
 
 import dataclasses
+import re
 import sys
 from pathlib import Path
 
@@ -14,8 +15,9 @@ BASE = f"""
 services = ["alpha", "beta"]
 user_sid = "{USER_SID}"
 
-[sanctioned]
-tool = 'C:\\Tools\\tool.exe'
+[sanctioned.tool]
+path = 'C:\\Tools\\tool.exe'
+services = ["alpha", "beta"]
 
 [proxy.alpha]
 host = "api.example.com"
@@ -329,29 +331,92 @@ def test_two_sanctioned_names_for_one_program_differing_by_case_are_refused(
     tmp_path, windows
 ):
     text = BASE.replace(
-        "tool = 'C:\\Tools\\tool.exe'",
-        "tool = 'C:\\Tools\\tool.exe'\nother = 'c:\\tools\\TOOL.EXE'",
+        'path = \'C:\\Tools\\tool.exe\'\nservices = ["alpha", "beta"]',
+        'path = \'C:\\Tools\\tool.exe\'\nservices = ["alpha", "beta"]\n\n'
+        "[sanctioned.other]\n"
+        "path = 'c:\\tools\\TOOL.EXE'\nservices = [\"alpha\"]",
     )
     refused(tmp_path, text, windows, "name the same program")
+
+
+# --------------------- the 0.2 schema on Windows ---------------------------
+
+
+def test_a_table_form_sanctioned_entry_loads_with_its_scope(tmp_path, windows):
+    config = load(tmp_path, BASE, windows)
+    assert config.sanctioned == {"tool": "C:\\Tools\\tool.exe"}
+    assert config.scopes == {"tool": ("alpha", "beta")}
+    assert config.get_services == ()
+
+
+def test_a_string_form_sanctioned_entry_is_refused(tmp_path, windows):
+    text = BASE.replace(
+        '[sanctioned.tool]\npath = \'C:\\Tools\\tool.exe\'\nservices = ["alpha", "beta"]',
+        "[sanctioned]\ntool = 'C:\\Tools\\tool.exe'",
+    )
+    refused(
+        tmp_path,
+        text,
+        windows,
+        re.escape(
+            "sanctioned.tool must be a table with path and services; "
+            "the string form gave every listed program every key"
+        ),
+    )
+
+
+def test_get_services_is_refused_on_windows(tmp_path, windows):
+    line = "get_services is not accepted on Windows; no service there hands out a key"
+    text = BASE.replace(
+        'services = ["alpha", "beta"]',
+        'services = ["alpha", "beta"]\nget_services = ["alpha"]',
+        1,
+    )
+    refused(tmp_path, text, windows, re.escape(line))
+
+
+def test_agent_programs_is_refused_on_windows(tmp_path, windows):
+    line = "agent_programs is not accepted on Windows; nothing there reads it"
+    text = BASE.replace(
+        'services = ["alpha", "beta"]',
+        'services = ["alpha", "beta"]\nagent_programs = [\'C:\\Tools\\agent.exe\']',
+        1,
+    )
+    refused(tmp_path, text, windows, re.escape(line))
+
+
+def test_a_service_without_a_proxy_table_keeps_the_windows_refusal(tmp_path, windows):
+    line = "beta has no [proxy.beta] table; Windows needs one per service"
+    refused(tmp_path, BASE.split("[proxy.beta]")[0], windows, re.escape(line))
+
+
+def test_an_unknown_field_in_a_sanctioned_entry_is_refused(tmp_path, windows):
+    text = BASE.replace(
+        'path = \'C:\\Tools\\tool.exe\'\nservices = ["alpha", "beta"]',
+        'path = \'C:\\Tools\\tool.exe\'\nservices = ["alpha", "beta"]\nunrelated = 1',
+    )
+    refused(tmp_path, text, windows, "unknown field unrelated in sanctioned.tool")
+
+
+def test_a_sanctioned_scope_service_outside_services_is_refused(tmp_path, windows):
+    text = BASE.replace(
+        'path = \'C:\\Tools\\tool.exe\'\nservices = ["alpha", "beta"]',
+        'path = \'C:\\Tools\\tool.exe\'\nservices = ["alpha", "gamma"]',
+    )
+    refused(
+        tmp_path,
+        text,
+        windows,
+        re.escape("sanctioned.tool names gamma, which is not in services"),
+    )
 
 
 # ------------------------- the other operating systems ----------------------
 
 
-@pytest.mark.parametrize(
-    "head, tail, reason",
-    [
-        (f'user_sid = "{USER_SID}"\n', "", "user_sid is for Windows only"),
-        ("limits = {request_bytes = 1}\n", "", "limits is for Windows only"),
-        ("", '[proxy.alpha]\nhost = "a.example.com"\n', "proxy is for Windows only"),
-    ],
-    ids=["user_sid", "limits", "proxy"],
-)
 @pytest.mark.skipif(sys.platform == "win32", reason="checks the Unix config walk")
 @pytest.mark.parametrize("platform", ["darwin", "linux"])
-def test_windows_only_fields_are_refused_elsewhere_with_their_reason(
-    tmp_path, monkeypatch, platform, head, tail, reason
-):
+def test_user_sid_is_refused_elsewhere_with_its_reason(tmp_path, monkeypatch, platform):
     monkeypatch.setattr(cfg, "PLATFORM", platform)
     tmp_path.chmod(0o700)
     tool = tmp_path / "tool"
@@ -359,10 +424,12 @@ def test_windows_only_fields_are_refused_elsewhere_with_their_reason(
     tool.chmod(0o700)
     config_file = tmp_path / "config.toml"
     config_file.write_text(
-        f'services = ["alpha"]\n{head}[sanctioned]\ntool = "{tool}"\n{tail}'
+        f'services = ["alpha"]\nuser_sid = "{USER_SID}"\n'
+        f'[sanctioned.tool]\npath = "{tool}"\nservices = ["alpha"]\n'
+        'get_services = ["alpha"]\n'
     )
     config_file.chmod(0o600)
-    with pytest.raises(BrokerError, match=reason):
+    with pytest.raises(BrokerError, match="user_sid is for Windows only"):
         cfg.load_config(str(config_file))
 
 

@@ -246,6 +246,17 @@ def start(version_info: Optional[Sequence[int]] = None) -> int:
     _say("sanctioned tools this start will serve:")
     for name, path in sorted(loaded.sanctioned.items()):
         _say(f"  {name}: {path}")
+        _say(f"    services: {', '.join(loaded.scopes[name])}")
+    get_names = list(loaded.get_services)
+    proxy_names = [name for name in loaded.services if name in loaded.proxies]
+    _say(
+        "these services give the key to the listed program: "
+        + (", ".join(get_names) if get_names else "none")
+    )
+    _say(
+        "these services are served by proxy: "
+        + (", ".join(proxy_names) if proxy_names else "none")
+    )
     if cfg.PLATFORM.startswith("linux"):
         from keysteward.launcher_cmd import start_lines
 

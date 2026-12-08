@@ -48,6 +48,7 @@ CODES = (
     "unknown-service",
     "not-loaded",
     "peer-refused",
+    "proxy-only",
     "rate-limited",
     "expired",
     "malformed",

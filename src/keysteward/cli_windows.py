@@ -67,6 +67,7 @@ def _start(win: Optional[Win32]) -> int:
     cli._say("sanctioned tools this start will serve:")
     for name, path in sorted(loaded.sanctioned.items()):
         cli._say(f"  {name}: {path}")
+        cli._say(f"    services: {', '.join(loaded.scopes[name])}")
     cli._say("approve the 1Password prompt on your desktop")
     try:
         answer = control("load", machine)
