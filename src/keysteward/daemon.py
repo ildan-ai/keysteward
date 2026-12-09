@@ -209,11 +209,17 @@ def main(argv: List[str]) -> int:
     def budget() -> Dict[str, Any]:
         """Counts only, for `status`; never a value."""
         hour_used, minute_used = limiter.usage()
-        return {
+        data: Dict[str, Any] = {
             "limits": {"hour": limiter.total, "service_minute": limiter.per_service},
             "hour_used": hour_used,
             "minute_used": minute_used,
         }
+        if config.proxies:
+            data["proxy_connections"] = {
+                "limit": config.limits.connections,
+                "source": config.proxy_connections_source,
+            }
+        return data
 
     heartbeat = beat_writer(
         beat_file,
@@ -226,7 +232,8 @@ def main(argv: List[str]) -> int:
     _log(
         f"limits reads_per_hour={limiter.total} "
         f"reads_per_service_per_minute={limiter.per_service} "
-        f"source={hour_source},{minute_source}"
+        f"source={hour_source},{minute_source} "
+        f"proxy_connections={config.limits.connections}"
     )
     _log(f"serving {', '.join(table.names())}")
     if config.proxies:

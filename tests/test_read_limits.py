@@ -730,21 +730,26 @@ def test_start_marks_only_the_key_the_file_sets(short_dir, monkeypatch):
     ) in events
 
 
+DEFAULT_LOG_LINE = (
+    "key-broker: limits reads_per_hour=600 "
+    "reads_per_service_per_minute=12 source=default,default proxy_connections=8"
+)
+CONFIG_LOG_LINE = (
+    "key-broker: limits reads_per_hour=7 "
+    "reads_per_service_per_minute=3 source=config,config proxy_connections=8"
+)
+HOUR_ONLY_LOG_LINE = (
+    "key-broker: limits reads_per_hour=7 "
+    "reads_per_service_per_minute=12 source=config,default proxy_connections=8"
+)
+
+
 @pytest.mark.parametrize(
     ("fields", "expected"),
     [
-        (
-            {},
-            "reads_per_hour=600 reads_per_service_per_minute=12 source=default,default",
-        ),
-        (
-            {HOUR_KEY: 7, MINUTE_KEY: 3},
-            "reads_per_hour=7 reads_per_service_per_minute=3 source=config,config",
-        ),
-        (
-            {HOUR_KEY: 7},
-            "reads_per_hour=7 reads_per_service_per_minute=12 source=config,default",
-        ),
+        ({}, DEFAULT_LOG_LINE),
+        ({HOUR_KEY: 7, MINUTE_KEY: 3}, CONFIG_LOG_LINE),
+        ({HOUR_KEY: 7}, HOUR_ONLY_LOG_LINE),
     ],
     ids=["defaults", "both", "hour-only"],
 )
@@ -759,7 +764,7 @@ def test_the_daemon_logs_one_limits_line(
         for text in capsys.readouterr().err.splitlines()
         if text.startswith("key-broker: limits ")
     ]
-    assert logged == [f"key-broker: limits {expected}"]
+    assert logged == [expected]
 
 
 def test_a_value_of_the_sentinel_kind_reaches_neither_start_nor_the_daemon_log(

@@ -44,13 +44,15 @@ class ToolVerifier:
 class Setup:
     """Builds and owns the server; `make` stops every server it built."""
 
-    def __init__(self, directory, verifier=None, upstream=None, proxy=True):
+    def __init__(
+        self, directory, verifier=None, upstream=None, proxy=True, config=None
+    ):
         self.lines = []
         self.upstream = upstream or FakeUpstream(
             FakeUpstreamResponse(200, [("Content-Type", "text/plain")], [b"hello"])
         )
         self.table = loaded_table(SERVICES)
-        config = proxy_config(services=SERVICES)
+        config = config or proxy_config(services=SERVICES)
         handler = lambda log: px.ProxyHandler(  # noqa: E731
             config,
             self.table,
@@ -80,8 +82,8 @@ class Setup:
 def make(short_dir):
     made = []
 
-    def build(verifier=None, upstream=None, proxy=True):
-        setup = Setup(short_dir, verifier, upstream, proxy)
+    def build(verifier=None, upstream=None, proxy=True, config=None):
+        setup = Setup(short_dir, verifier, upstream, proxy, config)
         made.append(setup)
         return setup
 

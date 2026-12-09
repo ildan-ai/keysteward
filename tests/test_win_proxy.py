@@ -901,6 +901,7 @@ def test_the_closed_list_of_codes_is_the_documented_one():
         "upstream-encoding",
         "limit",
         "reflected",
+        "busy",
     )
 
 
