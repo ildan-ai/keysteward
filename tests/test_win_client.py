@@ -309,7 +309,10 @@ def test_get_with_the_wrong_arguments_is_still_a_usage_error(capsys):
     assert client.main([], prog="keysteward get") == 2
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="uses a Unix socket")
+@pytest.mark.skipif(
+    sys.platform != "darwin",
+    reason="the macOS client path is the Mach service; see tests/test_mach_client.py",
+)
 def test_get_on_the_other_systems_is_unchanged(monkeypatch, capsys):
     monkeypatch.setattr(cfg, "PLATFORM", "darwin")
     monkeypatch.setenv("KEY_BROKER_SOCKET", "/nonexistent/sock")

@@ -26,6 +26,7 @@ from keysteward.peer.base import (
     Step,
     is_injection_env,
     is_trusted_program,
+    resolve_argument_path,
 )
 from keysteward.trust import check_trusted_path
 
@@ -279,7 +280,7 @@ class LauncherRules:
         """The launcher's own argument, resolved from its working directory, is the held file."""
         if len(info.argv) < 2 or info.cwd is None:
             return False
-        return os.path.realpath(os.path.join(info.cwd, info.argv[1])) == real
+        return resolve_argument_path(os.path.join(info.cwd, info.argv[1])) == real
 
     def _native(self, info: ProcInfo, program: str) -> Step:
         """A sanctioned native program never counts by itself; only a launcher above it does.
@@ -302,7 +303,9 @@ class LauncherRules:
         for argument in info.argv[1:]:
             if argument.startswith("-"):
                 continue
-            script = os.path.realpath(argument) if os.path.isabs(argument) else None
+            script = (
+                resolve_argument_path(argument) if os.path.isabs(argument) else None
+            )
             if script not in {real for _, real, _ in self._entries()}:
                 return None
             parent = self._read(info.ppid) if info.ppid > 1 else None

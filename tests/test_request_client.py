@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from keysteward import client, proxy
+from transport import socket_transport_only
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="the socket transport does not exist on Windows"
@@ -138,6 +139,7 @@ GOOD = [
 ]
 
 
+@socket_transport_only
 def test_one_request_round_trip(short_dir, monkeypatch):
     got = run(
         GOOD,
@@ -162,6 +164,7 @@ def test_one_request_round_trip(short_dir, monkeypatch):
     assert got.code == 0 and got.err == ""
 
 
+@socket_transport_only
 def test_an_upstream_error_status_still_exits_zero(short_dir, monkeypatch):
     assert run(GOOD, monkeypatch, short_dir, answer=answer_bytes(status=500)).code == 0
 
@@ -195,17 +198,20 @@ def test_an_upstream_error_status_still_exits_zero(short_dir, monkeypatch):
         (b"this is not json\n", "key broker sent an unreadable answer"),
     ],
 )
+@socket_transport_only
 def test_refusal_lines(short_dir, monkeypatch, answer, expected):
     got = run(GOOD, monkeypatch, short_dir, stdin=b"x", answer=answer)
     assert got.code == 1 and got.out == b"" and got.err == expected + "\n"
 
 
+@socket_transport_only
 def test_no_daemon_gives_the_start_hint(short_dir, monkeypatch):
     got = run(GOOD, monkeypatch, short_dir, stub=False)
     assert got.code == 1 and got.out == b""
     assert got.err == client.START_HINT + "\n"
 
 
+@socket_transport_only
 def test_an_error_result_trailer_is_refused(short_dir, monkeypatch):
     got = run(
         GOOD,
@@ -218,6 +224,7 @@ def test_an_error_result_trailer_is_refused(short_dir, monkeypatch):
     assert got.err.count("\n") == 1 and "reflected" in got.err
 
 
+@socket_transport_only
 def test_a_terminal_standard_input_sends_no_body(short_dir, monkeypatch):
     got = run(GOOD, monkeypatch, short_dir, tty_in=True, answer=answer_bytes())
     assert json.loads(got.stub.received.split(b"\n", 1)[0])["body_len"] == 0
@@ -225,6 +232,7 @@ def test_a_terminal_standard_input_sends_no_body(short_dir, monkeypatch):
 
 
 @pytest.mark.parametrize("reason", [("x" * 201), "bad\x07reason"])
+@socket_transport_only
 def test_an_unusable_reason_is_not_echoed(short_dir, monkeypatch, reason):
     head = json.dumps({"ok": False, "code": "peer-refused", "reason": reason})
     got = run(GOOD, monkeypatch, short_dir, answer=head.encode() + b"\n")

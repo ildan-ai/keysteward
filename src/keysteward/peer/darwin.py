@@ -1,15 +1,15 @@
-"""macOS peer facts, read from the kernel."""
+"""macOS peer facts, read from the kernel: the kernel's view of a message
+sender and of a process."""
 
 from __future__ import annotations
 
 import ctypes
 import ctypes.util
 import os
-import socket
 import struct
 import sys
 import threading
-from typing import Any, FrozenSet, Optional, Tuple
+from typing import Any, FrozenSet, Optional, Sequence, Tuple
 
 from keysteward.errors import BrokerError
 from keysteward.peer.base import (
@@ -19,10 +19,6 @@ from keysteward.peer.base import (
     ProcInfo,
 )
 
-SOL_LOCAL = 0
-LOCAL_PEERCRED = 0x001
-LOCAL_PEERPID = 0x002
-LOCAL_PEERTOKEN = 0x006
 CTL_KERN = 1
 KERN_PROCARGS2 = 49
 PROC_PIDTBSDINFO = 3
@@ -37,8 +33,24 @@ def _not_exported(symbol: str) -> str:
     )
 
 
+def executable_path(pid: int) -> Optional[str]:
+    """The executable path the kernel reports for the pid."""
+    try:
+        libproc = ctypes.CDLL(ctypes.util.find_library("proc"), use_errno=True)
+    except (OSError, AttributeError):
+        return None
+    try:
+        proc_pidpath = libproc.proc_pidpath
+    except AttributeError:
+        return None
+    path = ctypes.create_string_buffer(4096)
+    if proc_pidpath(pid, path, 4096) <= 0:
+        return None
+    return path.value.decode(errors="replace")
+
+
 class DarwinInspector:
-    """The macOS kernel's view of a connection and of a process."""
+    """The kernel's view of a message sender and of a process."""
 
     def __init__(
         self,
@@ -59,19 +71,6 @@ class DarwinInspector:
         ):
             if not hasattr(holder, name):
                 raise BrokerError(_not_exported(name))
-        # The token option must actually be served on a local socket, or the
-        # peer cannot be identified.
-        left, right = socket.socketpair()
-        try:
-            try:
-                token = left.getsockopt(SOL_LOCAL, LOCAL_PEERTOKEN, TOKEN_SIZE)
-            except OSError:
-                token = b""
-        finally:
-            left.close()
-            right.close()
-        if len(token) != TOKEN_SIZE:
-            raise BrokerError(_not_exported("LOCAL_PEERTOKEN"))
         # Per-connection state: the audit token and pid `peer` held, and the
         # parent links the unique-id reads have recorded.
         self._state = threading.local()
@@ -81,28 +80,33 @@ class DarwinInspector:
         own = self._arguments(os.getpid())
         self._layout_understood = own is not None and own[0] == tuple(sys.orig_argv)
 
-    def peer(self, conn: socket.socket) -> Optional[Tuple[int, int]]:
+    def peer(self, conn: Any) -> Optional[Tuple[int, int]]:
         self.release()
-        try:
-            cred = conn.getsockopt(SOL_LOCAL, LOCAL_PEERCRED, 76)
-            pid = conn.getsockopt(SOL_LOCAL, LOCAL_PEERPID)
-            uid = struct.unpack("=IIh", cred[:10])[1]
-        except (OSError, struct.error):
+        token = getattr(conn, "token", None)
+        if not isinstance(token, bytes) or len(token) != TOKEN_SIZE:
             return None
-        # The audit token names one pid version: word 5 is the pid it was
-        # minted for, so a token about another pid is a race already.
-        try:
-            token = conn.getsockopt(SOL_LOCAL, LOCAL_PEERTOKEN, TOKEN_SIZE)
-        except OSError as exc:
-            raise PidRace(pid) from exc
-        if len(token) != TOKEN_SIZE:
-            raise PidRace(pid)
-        if struct.unpack("=8I", token)[5] != pid:
-            raise PidRace(pid)
+        words = struct.unpack("=8I", token)
+        # The kernel stamps the audit token on the message; word 1 is the
+        # sender's effective uid and word 5 the pid the token was minted for.
         self._state.token = token
-        self._state.pid = pid
+        self._state.pid = words[5]
         self._state.links = {}
-        return uid, pid
+        return words[1], words[5]
+
+    def path_of_token(self, words: Sequence[int]) -> Optional[str]:
+        """The executable path an audit token names, read by the token."""
+        if len(words) != 8:
+            return None
+        return self._token_path(struct.pack("=8I", *words))
+
+    def argv_of(self, pid: int) -> Optional[Tuple[str, ...]]:
+        """The argument vector of a process, or None without a measured layout."""
+        if not self._layout_understood:
+            return None
+        args = self._arguments(pid)
+        if args is None:
+            return None
+        return args[0]
 
     def info(self, pid: int) -> Optional[ProcInfo]:
         if not self._layout_understood:

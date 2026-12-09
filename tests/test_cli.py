@@ -12,7 +12,6 @@ from typing import Dict
 import pytest
 
 from keysteward import cli
-from keysteward import config as cfg
 from test_broker import (
     BROKER_ARGV,
     SENTINEL,
@@ -20,6 +19,7 @@ from test_broker import (
     STATUS_ARGV,
     STOP_ARGV,
     needs_a_served_platform,
+    serving_gap,
     start_env,
     toml_text,
     write_tool,
@@ -37,10 +37,9 @@ def pid_of(env: Dict[str, str]) -> int:
 @pytest.fixture
 def broker(short_dir):
     """A stand-in broker started by the start command; always stopped after."""
-    if sys.platform.startswith("linux") and "linux" not in cfg.MEASURED_PLATFORMS:
-        pytest.skip(
-            "the daemon refuses to serve on Linux until the peer check is measured there"
-        )
+    gap = serving_gap()
+    if gap:
+        pytest.skip(gap)
     env = start_env(short_dir, KEY_BROKER_STAND_IN_VALUE=SENTINEL)
     try:
         started = run_in_terminal(START_ARGV, capture_output=True, env=env, timeout=60)
@@ -185,6 +184,47 @@ def test_stop_with_no_pid_file_says_so(short_dir):
 )
 def test_the_daemon_is_recognised_by_shape_not_by_a_word(command, expected):
     assert cli.runs_daemon(command) is expected
+
+
+STARTED_ARGV = ("/usr/bin/python3", "-I", "-m", "keysteward.daemon")
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (STARTED_ARGV, True),
+        (
+            ("/Library/Frameworks/Python.framework/Versions/3.14/bin/Python",)
+            + STARTED_ARGV[1:],
+            True,
+        ),
+        (("/opt/py/bin/python3.14",) + STARTED_ARGV[1:], True),
+        # A code-carrying flag between the interpreter and `-m` (flag-like words only).
+        (
+            (
+                "/usr/bin/python3",
+                "-I",
+                "-c",
+                "-exec(open('x').read())",
+                "-m",
+                "keysteward.daemon",
+            ),
+            False,
+        ),
+        (("/usr/bin/python3", "-c", "-exec(1)", "-m", "keysteward.daemon"), False),
+        # Not the exact shape `start` runs: no -I, extra words, another module, joined flags.
+        (("/usr/bin/python3", "-m", "keysteward.daemon"), False),
+        (STARTED_ARGV + ("--config", "x"), False),
+        (("/usr/bin/python3", "-I", "-u", "-m", "keysteward.daemon"), False),
+        (("/usr/bin/python3", "-I", "-m", "keysteward.daemon.extra"), False),
+        (("/usr/bin/python3", "-Im", "keysteward.daemon"), False),
+        (("/usr/bin/python3", "-I", "-m"), False),
+        (("/usr/bin/vim",) + STARTED_ARGV[1:], False),
+        ((), False),
+    ],
+)
+def test_the_started_daemon_is_recognised_by_its_exact_argument_vector(argv, expected):
+    assert cli.starts_daemon_argv(argv) is expected
 
 
 def test_the_status_command_prints_the_hint_when_nothing_runs(short_dir):

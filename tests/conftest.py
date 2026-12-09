@@ -22,6 +22,7 @@ if sys.platform == "win32":
     )
 else:
     from daemon_guard import no_daemon_outlives_session, no_leaked_daemon  # noqa: F401
+    from mach_support import mach_setup  # noqa: F401
     from test_broker import rig, short_dir  # noqa: F401
     from test_launcher_native import launcher_binary, native  # noqa: F401
     from test_packaging import dist, installed  # noqa: F401

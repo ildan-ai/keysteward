@@ -30,7 +30,7 @@ from keysteward.peer import launch as plaunch
 from keysteward.peer import linux as plinux
 from keysteward.trust import check_trusted_path
 from launcher_support import Conn
-from test_broker import FIVE, Rig, run_as
+from test_broker import FIVE, Rig, needs_peerpidfd, run_as
 
 REPO = Path(__file__).resolve().parent.parent
 SOURCE = REPO / "native" / "ks-launch.c"
@@ -214,6 +214,7 @@ def live(short_dir, native):
     made.rig.server.stop()
 
 
+@needs_peerpidfd
 def test_a_sanctioned_tool_through_the_launcher_is_served_and_a_direct_run_is_not(live):
     assert run_as(live.rig, [str(live.tool)]) == "ok"
     direct = run_as(live.rig, [interpreter_choice(), str(live.tool)])
@@ -221,6 +222,7 @@ def test_a_sanctioned_tool_through_the_launcher_is_served_and_a_direct_run_is_no
     assert live.last_audit().endswith("result=peer-refused why=interpreter-direct")
 
 
+@needs_peerpidfd
 def test_the_launcher_run_on_a_file_that_is_not_sanctioned_is_refused(live):
     other = write_tool(live.bin, "client", live.launcher, ASK)
     assert run_as(live.rig, [str(other)]) == "peer-refused"
@@ -283,6 +285,7 @@ def live_native(short_dir, native):
     made.rig.server.stop()
 
 
+@needs_peerpidfd
 def test_a_listed_native_program_run_directly_is_refused_with_native_direct(
     live_native,
 ):
@@ -290,6 +293,7 @@ def test_a_listed_native_program_run_directly_is_refused_with_native_direct(
     assert live_native.last_audit().endswith("result=peer-refused why=native-direct")
 
 
+@needs_peerpidfd
 def test_a_listed_native_program_started_through_the_launcher_is_served(live_native):
     command = [str(live_native.launcher), str(live_native.binary)]
     assert run_as(live_native.rig, command) == "ok"
@@ -437,6 +441,7 @@ def run_forger(live: Live, short_dir: Path) -> str:
     return done.stdout.decode().strip()
 
 
+@needs_peerpidfd
 def test_a_process_that_rewrites_its_argv_to_a_sanctioned_script_is_refused(
     live, short_dir
 ):
@@ -444,6 +449,7 @@ def test_a_process_that_rewrites_its_argv_to_a_sanctioned_script_is_refused(
     assert live.last_audit().endswith("why=interpreter-direct")
 
 
+@needs_peerpidfd
 def test_the_same_forgery_passes_the_argv_reading_rules_so_the_proof_can_fail(
     live, short_dir
 ):
@@ -866,6 +872,7 @@ def test_the_packaged_launcher_makes_only_the_calls_it_is_allowed(live, short_di
 SHOW_PATHS = "import sys\nprint(sys.argv[0]); print(__file__)\n"
 
 
+@needs_peerpidfd
 def test_every_way_of_naming_the_script_runs_and_matches(live, short_dir):
     (live.bin / "sub").mkdir()
     (live.bin / "alias").symlink_to("tool")
@@ -899,6 +906,7 @@ def test_the_interpreter_sees_the_resolved_path_as_argv0_and_file(live, short_di
 GATED_ASK = WAIT + ASK
 
 
+@needs_peerpidfd
 def test_a_symlink_flipped_after_launch_runs_the_genuine_file_and_is_refused(
     live, short_dir
 ):

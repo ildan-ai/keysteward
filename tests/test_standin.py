@@ -62,6 +62,7 @@ def test_with_it_on_nothing_spawns_the_backend_program(short_dir):
     assert SENTINEL.encode() not in err
 
 
+@needs_a_served_platform
 def test_with_it_off_no_stand_in_value_is_ever_loaded(short_dir, monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("the stand-in loader ran with the selector unset")

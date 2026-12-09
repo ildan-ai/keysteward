@@ -17,7 +17,6 @@ import ctypes
 import dataclasses
 import errno
 import os
-import socket
 import struct
 import sys
 import uuid
@@ -30,43 +29,16 @@ SELF_PID = os.getpid()
 
 PROC_PIDTBSDINFO = 3
 PROC_PIDUNIQIDENTIFIERINFO = 17
-SOL_LOCAL = 0
-LOCAL_PEERCRED = 0x001
-LOCAL_PEERPID = 0x002
-LOCAL_PEERTOKEN = 0x006
 
 
 def make_token(pid: int, version: int = 1, uid: Optional[int] = None) -> bytes:
-    """32 bytes, eight native uint32 words; zero-based word 5 is the pid, word
-    7 the pid version."""
+    """32 bytes, eight native uint32 words; word 1 and word 3 are the effective
+    and real uid, word 5 the pid, word 7 the pid version."""
     words = [0] * 8
     words[5] = pid
     words[7] = version
-    raw = struct.pack("=8I", *words)
-    if uid is not None:
-        words[1] = uid  # effective uid
-        words[3] = uid  # real uid
-        raw = struct.pack("=8I", *words)
-    return raw
-
-
-def fake_socketpair(monkeypatch, ok: bool = True) -> tuple:
-    """Patch ``socket.socketpair``; ``ok=False`` makes the token probe fail."""
-
-    class End:
-        def getsockopt(self, level, optname, buflen=None):
-            if buflen is None:
-                return 0
-            if ok and optname == LOCAL_PEERTOKEN and buflen == 32:
-                return make_token(1, 1)
-            raise OSError(errno.ENOPROTOOPT)
-
-        def close(self):
-            pass
-
-    pair = (End(), End())
-    monkeypatch.setattr(socket, "socketpair", lambda *a, **k: pair)
-    return pair
+    words[1] = words[3] = os.getuid() if uid is None else uid
+    return struct.pack("=8I", *words)
 
 
 @dataclasses.dataclass
@@ -84,29 +56,16 @@ class FakeProc:
 
 
 class FakeConn:
-    """A connection whose socket options the inspector reads."""
+    """A sender on the message path, carrying the audit token the kernel
+    stamped on its message."""
 
-    def __init__(self, pid, token_pid=None, version=1, uid=None, token=None):
+    def __init__(self, pid, version=1, uid=None, token=None):
         self.pid = pid
-        self._token_pid = pid if token_pid is None else token_pid
-        self._version = version
-        self._uid = os.getuid() if uid is None else uid
-        self._token = token
-
-    def getsockopt(self, level, optname, buflen=None):
-        if level != SOL_LOCAL:
-            raise OSError(errno.ENOPROTOOPT)
-        if optname == LOCAL_PEERCRED and buflen == 76:
-            cred = struct.pack("=IIh", 0, self._uid, 0)
-            return cred + b"\0" * (76 - len(cred))
-        if optname == LOCAL_PEERPID and buflen is None:
-            return self.pid
-        if optname == LOCAL_PEERTOKEN and buflen == 32:
-            return self._token or make_token(self._token_pid, self._version, self._uid)
-        raise OSError(errno.ENOPROTOOPT)
-
-    def close(self):
-        pass
+        self.token = (
+            token
+            if token is not None
+            else make_token(pid, version, os.getuid() if uid is None else uid)
+        )
 
 
 class _FakeLibproc:
@@ -260,9 +219,8 @@ class FakeKernel:
         return self.add(SELF_PID, sys.executable, argv=tuple(sys.orig_argv))
 
 
-def make_inspector(kernel, monkeypatch, libc=None, libproc=None, probe_ok=True):
-    """A DarwinInspector wired to the stand-ins, with its token probe satisfied."""
-    fake_socketpair(monkeypatch, ok=probe_ok)
+def make_inspector(kernel, monkeypatch, libc=None, libproc=None):
+    """A DarwinInspector wired to the stand-ins."""
     if SELF_PID not in kernel.procs:
         kernel.add_self()
     return DarwinInspector(libc=libc or kernel.libc, libproc=libproc or kernel.libproc)

@@ -11,7 +11,8 @@ The socket is $KEY_BROKER_SOCKET, else the `socket` field of the broker config
 ($KEY_BROKER_CONFIG or $XDG_CONFIG_HOME/key-broker/config.toml), else the
 default under $XDG_STATE_HOME/key-broker/run/broker.sock. A config file that
 exists but cannot be opened, read or parsed is a refusal, never a reason to
-try another socket.
+try another socket. On macOS the request goes to a Mach service named after the
+same socket path; no socket is opened.
 """
 
 from __future__ import annotations
@@ -86,6 +87,10 @@ def socket_path() -> str:
 
 def fetch(service: str) -> str:
     """The key, or an Exception whose text is the one stderr line."""
+    if config.PLATFORM == "darwin":
+        from keysteward import client_mach
+
+        return client_mach.fetch(service)
     request = json.dumps({"v": 1, "service": service}).encode() + b"\n"
     path = socket_path()
     try:

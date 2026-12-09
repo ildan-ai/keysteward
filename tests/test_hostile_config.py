@@ -15,6 +15,7 @@ from keysteward import config as cfg
 from keysteward import daemon
 from keysteward import errors as kerrors
 from test_broker import CLIENT_ARGV, SENTINEL, AllowAll, write_config_text
+from transport import socket_transport_only
 
 
 def nested(short_dir: Path) -> Path:
@@ -116,6 +117,7 @@ def test_the_client_refuses_and_does_not_fall_back_to_the_default_socket(
     assert not any("service=ALPHA" in line for line in served.lines)
 
 
+@socket_transport_only
 def test_a_missing_config_still_uses_the_default_socket(short_dir, rig):
     served = rig(AllowAll())
     default = short_dir / "state" / "key-broker" / "run" / "broker.sock"

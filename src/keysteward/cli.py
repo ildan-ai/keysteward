@@ -97,6 +97,24 @@ def runs_daemon(command: str) -> bool:
     return False
 
 
+# What `start` runs, word for word after the interpreter: nothing between the flag and `-m`.
+STARTED_ARGV_TAIL = ("-I", "-m", DAEMON_MODULE)
+
+
+def starts_daemon_argv(argv: Sequence[str]) -> bool:
+    """Whether an argument vector is exactly the one `start` gives the daemon.
+
+    The interpreter, then `-I -m keysteward.daemon` and nothing else: no other flag,
+    none that takes code or a script, no word after the module. It is a test of
+    shape. It does not show which configuration or which code the process runs.
+    """
+    return (
+        len(argv) == len(STARTED_ARGV_TAIL) + 1
+        and os.path.basename(argv[0]).lower().startswith("python")
+        and tuple(argv[1:]) == STARTED_ARGV_TAIL
+    )
+
+
 def is_broker(pid: int, recorded: Dict[str, str]) -> bool:
     """The pid is alive, runs the daemon, and is the process the pid file recorded."""
     if not process_alive(pid):
@@ -134,7 +152,11 @@ def _visible(text: str) -> str:
 
 
 def effective_path_lines(
-    socket: str, log: str, status: str, sources: Mapping[str, str]
+    socket: str,
+    log: str,
+    status: str,
+    sources: Mapping[str, str],
+    service: Optional[str] = None,
 ) -> List[str]:
     """The block `start` prints: each path the daemon will use and where it came from."""
     lines = ["paths this start will use:"]
@@ -142,6 +164,8 @@ def effective_path_lines(
         source = sources[label]
         note = f"set by {source}" if source.startswith("KEY_BROKER_") else source
         lines.append(f"  {label}: {_visible(path)} ({note})")
+        if label == "socket" and isinstance(service, str):
+            lines.append(f"  service: {service} (instance: the socket path)")
     return lines
 
 
@@ -179,10 +203,12 @@ def read_pidfile(path: str) -> Optional[Dict[str, str]]:
     if len(lines) >= 3:
         record["started"] = lines[1]
         record["command"] = lines[2]
+    if len(lines) >= 4:
+        record["exe"] = lines[3]
     return record
 
 
-def write_pidfile(path: str, pid: int) -> None:
+def write_pidfile(path: str, pid: int, exe: Optional[str] = None) -> None:
     command = _ps(pid, "command") or ""
     started = _ps(pid, "lstart") or ""
     tmp = f"{path}.tmp"
@@ -192,6 +218,8 @@ def write_pidfile(path: str, pid: int) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     with open(os.open(tmp, flags, 0o600), "w") as out:
         out.write(f"{pid}\n{started}\n{command}\n")
+        if isinstance(exe, str):
+            out.write(f"{exe}\n")
     os.replace(tmp, path)
 
 
@@ -285,11 +313,17 @@ def start(version_info: Optional[Sequence[int]] = None) -> int:
 
     paths = _paths()
     # A planted variable cannot move these without the operator seeing it here.
+    service: Optional[str] = None
+    if cfg.PLATFORM == "darwin":
+        from keysteward import mach
+
+        service = mach.service_name(cfg.socket_path(loaded))
     for line in effective_path_lines(
         cfg.socket_path(loaded),
         paths["log"],
         paths["status"],
         path_sources(loaded.socket_override, os.environ),
+        service=service,
     ):
         _say(line)
     os.makedirs(os.path.dirname(paths["log"]) or ".", exist_ok=True)
@@ -352,7 +386,7 @@ def daemon_environment(environ: Mapping[str, str], ready_fd: str) -> Dict[str, s
 def _launch(paths: Dict[str, str]) -> int:
     # -I: the daemon ignores PYTHON* variables and the user site, so nothing the
     # operator's shell exports can load other code into the key process.
-    argv = [sys.executable, "-I", "-m", DAEMON_MODULE]
+    argv = [sys.executable, *STARTED_ARGV_TAIL]
 
     # The python.org framework build re-executes itself as its app bundle just
     # after start, so the record waits for the daemon's ready byte: by then the
@@ -387,6 +421,41 @@ def _ready_answer(read_fd: int, timeout: float) -> Optional[bytes]:
         return b""
 
 
+def write_pidfile_record(path: str, pid: int) -> bool:
+    """Record the pid, and on macOS the path the kernel reports for it.
+
+    False, with nothing written, when macOS reports no path: a record without
+    one could never be matched by a client.
+    """
+    exe: Optional[str] = None
+    if sys.platform == "darwin":
+        from keysteward.peer import darwin
+
+        exe = darwin.executable_path(pid)
+        if exe is None:
+            return False
+    write_pidfile(path, pid, exe=exe)
+    return True
+
+
+def _record_or_stop(path: str, child: "subprocess.Popen[bytes]") -> bool:
+    """Record the daemon; when its program path cannot be read, stop it and say so."""
+    if write_pidfile_record(path, child.pid):
+        return True
+    _say("the key broker could not record its program path; stopped it", err=True)
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    child.terminate()
+    try:
+        child.wait(timeout=STOP_WAIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+    return False
+
+
 def _await_broker(
     paths: Dict[str, str], child: "subprocess.Popen[bytes]", read_fd: int
 ) -> int:
@@ -402,7 +471,8 @@ def _await_broker(
         return 1
     # A daemon that is slow to reach its own code is recorded now, so stop can find
     # it, and recorded again when its byte arrives, when its command line is final.
-    write_pidfile(paths["pid"], child.pid)
+    if not _record_or_stop(paths["pid"], child):
+        return 1
     ready = answer == b"."
 
     _say(
@@ -413,7 +483,8 @@ def _await_broker(
     while time.monotonic() < deadline:
         time.sleep(START_POLL_SECONDS)
         if not ready and _ready_answer(read_fd, 0) == b".":
-            write_pidfile(paths["pid"], child.pid)
+            if not _record_or_stop(paths["pid"], child):
+                return 1
             ready = True
         if child.poll() is not None:
             _say("the key broker exited; last log lines:", err=True)
@@ -422,7 +493,8 @@ def _await_broker(
         if os.path.isfile(paths["status"]):
             # The byte comes before any status, but both can land between two polls.
             if not ready and _ready_answer(read_fd, 0) == b".":
-                write_pidfile(paths["pid"], child.pid)
+                if not _record_or_stop(paths["pid"], child):
+                    return 1
             _say(
                 f"key broker is serving (pid {child.pid}); you can close this terminal"
             )

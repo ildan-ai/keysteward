@@ -8,10 +8,11 @@ on any host; the real-machine checks live in tests/test_broker.py.
 """
 
 import os
+import struct
 
 import pytest
 
-from darwin_fakes import FakeConn, FakeKernel
+from darwin_fakes import FakeConn, FakeKernel, make_token
 from keysteward import peer as kpeer
 from keysteward.errors import BrokerError
 from keysteward.peer import base as pbase
@@ -57,14 +58,17 @@ def refused_as_pid_race(verifier) -> None:
     assert verdict.pid == PEER
 
 
-def test_token_pid_word_must_equal_peerpid(monkeypatch, short_dir):
+def test_the_sender_is_the_pid_the_token_names(monkeypatch, short_dir):
     _, verifier = machine(monkeypatch, short_dir)
     assert served(verifier)
     _, verifier = machine(monkeypatch, short_dir)
-    # The token's pid word (word 5) names another process than PEERPID reports.
-    conn = FakeConn(PEER, token_pid=99)
-    verdict = verifier.verify(conn)
-    assert not verdict.allowed and verdict.why == "pid-race" and verdict.pid == PEER
+    # The sender's token names pid 99, a pid the stand-in kernel does not hold,
+    # so the path read by token fails and the verdict is a pid race.
+    verdict = verifier.verify(FakeConn(99))
+    assert not verdict.allowed and verdict.why == "pid-race" and verdict.pid == 99
+    # The control: the token names the sender's pid, so the chain is served.
+    _, verifier = machine(monkeypatch, short_dir)
+    assert served(verifier)
 
 
 def test_token_with_altered_pid_version_is_refused(monkeypatch, short_dir):
@@ -230,11 +234,59 @@ def test_missing_symbol_refuses_the_layer_and_names_it(
     assert symbol in str(exc.value)
 
 
-def test_a_missing_token_option_refuses_the_layer_naming_it(monkeypatch, short_dir):
+def test_the_layer_builds_no_socket_to_probe(monkeypatch, short_dir):
     kernel, _ = machine(monkeypatch, short_dir)
-    with pytest.raises(BrokerError) as exc:
-        kfd_inspector(kernel, monkeypatch, probe_ok=False)
-    assert "LOCAL_PEERTOKEN" in str(exc.value)
+
+    def no_socket(*args, **kwargs):
+        raise AssertionError("no socket")
+
+    monkeypatch.setattr("socket.socketpair", no_socket)
+    assert kfd_inspector(kernel, monkeypatch) is not None
+
+
+def test_a_sender_with_another_users_token_is_refused(monkeypatch, short_dir):
+    _, verifier = machine(monkeypatch, short_dir)
+    assert served(verifier)
+    _, verifier = machine(monkeypatch, short_dir)
+    # The token names another user's effective uid, so nobody is served.
+    verdict = verifier.verify(FakeConn(PEER, uid=os.getuid() + 1))
+    assert not verdict.allowed
+
+
+def test_a_token_that_is_not_32_bytes_names_no_peer(monkeypatch, short_dir):
+    kernel, _ = machine(monkeypatch, short_dir)
+    inspector = kfd_inspector(kernel, monkeypatch)
+    assert inspector.peer(FakeConn(PEER, token=b"short")) is None
+
+
+def test_the_read_helpers_return_what_the_kernel_reports(monkeypatch, short_dir):
+    kernel, _ = machine(monkeypatch, short_dir)
+    inspector = kfd_inspector(kernel, monkeypatch)
+    peer_path = kernel.procs[PEER].path
+    words = struct.unpack("=8I", FakeConn(PEER).token)
+    assert inspector.path_of_token(words) == peer_path
+    assert inspector.path_of_token(struct.unpack("=8I", make_token(PEER, 2))) is None
+    assert inspector.argv_of(PEER) == kernel.procs[PEER].argv
+    assert inspector.argv_of(4242) is None
+
+
+def test_make_inspector_refuses_when_the_layer_cannot_start(monkeypatch, short_dir):
+    kernel, _ = machine(monkeypatch, short_dir)
+    for exc in (
+        OSError(24, "Too many open files"),
+        AttributeError("no symbol"),
+        ValueError("bad layout"),
+    ):
+
+        def broken(*args, _exc=exc, **kwargs):
+            raise _exc
+
+        monkeypatch.setattr(kpeer, "DarwinInspector", broken)
+        inspector = kpeer.make_inspector("darwin", frozenset({"darwin"}))
+        assert isinstance(inspector, pnone.NoInspector)
+        assert inspector.refusal_why == "inspector"
+        assert type(exc).__name__ in inspector.reason
+        assert inspector.reason.endswith("; refusing to serve")
 
 
 def test_make_inspector_reports_a_broken_darwin_layer(monkeypatch, short_dir):

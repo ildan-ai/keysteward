@@ -13,6 +13,7 @@ This release breaks a 0.1 config on purpose, and a 0.1 config is refused at star
 - `get_services` lists the services whose key is handed to a program, so the operator sees before the approval exactly what a run would receive.
 - `max_hours` still defaults to 14 hours: a lower value is accepted, and the ceiling stays 14.
 - The proxy tables and the `[limits]` table are accepted on macOS and Linux, and `start` prints each program's services and the get and proxy lists before the approval.
+- On macOS the request path is a Mach service. The client looks the service up, checks the broker's identity, and each request is judged by the process that sent it. No socket file is made on macOS. Linux and Windows are unchanged.
 
 ### Added
 
@@ -29,7 +30,7 @@ This release breaks a 0.1 config on purpose, and a 0.1 config is refused at star
 
 ### Security
 
-- On macOS the connecting peer is identified by its audit token, with the process id word of the token required to equal the peer pid; a missing symbol makes the layer refuse to serve. Ancestors are still read by pid, and whether the macOS ancestor bracket narrows the window is untested until it is measured on a real machine.
+- On macOS each request is judged by the sender named in the audit token the kernel attaches to that message, and every path read of the sender is bound to that token; a missing symbol makes the layer refuse to serve. Ancestors are still read by pid, and whether the macOS ancestor bracket narrows the window is untested until it is measured on a real machine.
 - On Linux the peer check requires `SO_PEERPIDFD` and refuses to start on a kernel older than 6.5, naming the kernel version, instead of checking by a weaker path.
 - The Windows proxy core module is renamed from the Windows-only name; there is no shim, so an import of the old module name fails instead of silently binding to a module that no longer matches the design.
 
