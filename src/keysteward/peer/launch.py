@@ -58,6 +58,9 @@ REASONS = (
     "unreadable",
     "env",
     "depth",
+    "pid-race",
+    "kernel",
+    "symbol",
 )
 
 

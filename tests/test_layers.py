@@ -74,7 +74,6 @@ def verdict_on(
                 self.inner = plinux.LinuxInspector(
                     proc_root=str(root),
                     pidfd_alive=lambda fd: True,
-                    pidfd_supported=False,
                     pin=pin,
                 )
 

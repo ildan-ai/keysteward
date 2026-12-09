@@ -459,6 +459,18 @@ def holds_venv_config(interpreter: str) -> bool:
     return any(os.path.lexists(config) for config in venv_configs(interpreter))
 
 
+class PidRace(Exception):
+    """The pid was reused between reads, so the identity no longer holds.
+
+    `pid` is the process the race was seen at: the peer pid, or the PEERPID
+    value when the race was seen before the peer read finished.
+    """
+
+    def __init__(self, pid: int = 0, message: str = "") -> None:
+        super().__init__(message or f"pid {pid} was reused during the reads")
+        self.pid = pid
+
+
 class PeerVerifier:
     """Decides whether a connecting process is, or runs under, a sanctioned tool.
 
@@ -494,10 +506,24 @@ class PeerVerifier:
             self._inspector.release()
 
     def _verify(self, conn: socket.socket) -> PeerVerdict:
-        peer = self._inspector.peer(conn)
+        try:
+            peer = self._inspector.peer(conn)
+        except PidRace as exc:
+            return PeerVerdict(None, exc.pid, why="pid-race")
         if peer is None:
-            return PeerVerdict(None, 0)
+            # A NoInspector's reason names why the layer is not serving at all.
+            return PeerVerdict(
+                None, 0, why=getattr(self._inspector, "refusal_why", None)
+            )
         uid, pid = peer
+        try:
+            return self._judge(uid, pid)
+        except PidRace:
+            # A recycled pid cannot be told apart from the peer, so the verdict
+            # is built here and carried even by rules that explain nothing.
+            return PeerVerdict(None, pid, why="pid-race")
+
+    def _judge(self, uid: int, pid: int) -> PeerVerdict:
         if uid != self._own_uid:
             return self._refused(pid, None)
         first = self._inspector.info(pid)

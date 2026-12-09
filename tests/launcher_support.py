@@ -100,7 +100,6 @@ class Machine:
         return plinux.LinuxInspector(
             proc_root=str(self.proc),
             pidfd_alive=lambda fd: alive,
-            pidfd_supported=False,
             pin=pin if pin is not None else self.pin(),
         )
 
@@ -201,12 +200,37 @@ class Machine:
 class Conn:
     """A connection whose kernel answers come from the test."""
 
-    def __init__(self, pid: int) -> None:
+    # The sentinel default: the kernel answers SO_PEERPIDFD with a fresh fd.
+    NO_PIDFD_SENTINEL = object()
+
+    def __init__(self, pid: int, pidfd: Any = NO_PIDFD_SENTINEL) -> None:
         import struct
 
         self.cred = struct.pack("=iII", pid, os.getuid(), 0)
+        self.pid = pid
+        self.pidfd = pidfd
 
     def getsockopt(self, level: int, option: int, size: int = 0) -> Any:
+        import errno
+
         if (level, option) == (plinux.SOL_SOCKET_LINUX, plinux.SO_PEERCRED_LINUX):
             return self.cred
+        if (level, option) == (plinux.SOL_SOCKET_LINUX, plinux.SO_PEERPIDFD_LINUX):
+            if self.pidfd is None:
+                raise OSError(errno.ENOPROTOOPT, "no pidfd on this kernel")
+            if self.pidfd is Conn.NO_PIDFD_SENTINEL:
+                # A fresh descriptor each time: the inspector closes it on release.
+                # With a real process behind the pid, hand out a real pidfd so the
+                # inspector's pidfd_send_signal liveness check works; when there is
+                # no real process (no pidfd_open support or the open fails), fall
+                # back to the null-device descriptor, whose liveness stand-in the
+                # test supplies itself.
+                pidfd_open = getattr(os, "pidfd_open", None)
+                if pidfd_open is not None:
+                    try:
+                        return pidfd_open(self.pid)
+                    except OSError:
+                        pass
+                return os.open(os.devnull, os.O_RDONLY)
+            return self.pidfd
         raise OSError("not offered")

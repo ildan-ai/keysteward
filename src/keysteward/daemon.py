@@ -24,6 +24,7 @@ from keysteward.errors import BrokerError
 from keysteward.harden import harden, refuse_weak_ptrace_scope
 from keysteward.peer import make_inspector, start_notes
 from keysteward.peer.base import PeerVerifier
+from keysteward.peer.none import NoInspector
 from keysteward.proxy import ProxyHandler
 from keysteward.ratelimit import read_limiter
 from keysteward.rotating_log import RotatingLog, follow_stdio
@@ -116,6 +117,9 @@ def main(argv: List[str]) -> int:
             )
         harden()
         inspector = make_inspector()
+        if isinstance(inspector, NoInspector) and inspector.refusal_why is not None:
+            # This kernel cannot hold a peer identity, so start refuses before any read.
+            raise BrokerError(inspector.reason)
         for note in start_notes(inspector):
             _log(note)
         # Through the factory only, so a value past its ceiling cannot serve.

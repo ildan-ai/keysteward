@@ -200,7 +200,7 @@ class Live:
         pin: Optional[plaunch.LauncherPin] = None,
         depth: int = pbase.MAX_ANCESTOR_DEPTH,
     ) -> pbase.PeerVerifier:
-        inspector = plinux.LinuxInspector(pin=pin or self.pin, pidfd_supported=False)
+        inspector = plinux.LinuxInspector(pin=pin or self.pin)
         return pbase.PeerVerifier(inspector, self.sanctioned, os.getuid(), depth=depth)
 
     def last_audit(self) -> str:
@@ -451,7 +451,7 @@ def test_the_same_forgery_passes_the_argv_reading_rules_so_the_proof_can_fail(
 
     class ArgvReading:
         def __init__(self) -> None:
-            self.inner = plinux.LinuxInspector(pidfd_supported=False)
+            self.inner = plinux.LinuxInspector()
 
         def peer(self, conn: Any) -> Any:
             return self.inner.peer(conn)
@@ -1305,9 +1305,7 @@ def test_a_dumpable_launcher_exposes_exe_environ_held_file_and_namespaces(
 ):
     process, pid, go = gated(live, short_dir, live.launcher)
     try:
-        info = plinux.LinuxInspector(pin=live.pin, pidfd_supported=False).info(
-            process.pid
-        )
+        info = plinux.LinuxInspector(pin=live.pin).info(process.pid)
         assert info is not None
         assert info.exe_id == live.pin.launcher
         assert info.held is not None and info.held.path == str(
