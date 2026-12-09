@@ -11,11 +11,18 @@ from __future__ import annotations
 import json
 import threading
 import time
-from typing import Callable, Dict, List, Optional, Tuple, Union
+from typing import Callable, Dict, List, Mapping, Optional, Tuple, Union
 
 from keysteward.config import ProxyLimits
 from keysteward.errors import BrokerError
-from keysteward.peer.windows import ENTRY, TOOL, USER, RefuseAll, WindowsPeerVerifier
+from keysteward.peer.windows import (
+    ENTRY,
+    TOOL,
+    USER,
+    RefuseAll,
+    WindowsPeerVerifier,
+    WindowsVerdict,
+)
 from keysteward.proxy import (
     HEADER_SECONDS,
     MAX_HEADER_LINE,
@@ -59,6 +66,7 @@ class AuditSink:
 
     def __call__(self, line: str) -> None:
         result = line.rsplit(" result=", 1)[-1]
+        result = result.split(" ", 1)[0]
         if result not in REFUSAL_RESULTS or self._refusals.admit("refusal"):
             self._write(line)
             return
@@ -91,6 +99,7 @@ class WindowsServer:
         elapsed: Callable[[], float],
         max_seconds: float,
         limits: ProxyLimits,
+        scopes: Mapping[str, Tuple[str, ...]],
         audit: Callable[[str], None],
     ) -> None:
         self._win = win
@@ -101,6 +110,8 @@ class WindowsServer:
         self._pipe = pipe
         self._user_sid = user_sid
         self._services = services
+        # Fail closed: a tool with no named scope serves no request.
+        self._scopes = {name: frozenset(items) for name, items in scopes.items()}
         self._audit = audit
         self._stamp = stamp
         self._elapsed = elapsed
@@ -230,12 +241,21 @@ class WindowsServer:
                 conn, "peer-refused", verdict.pid, verdict.ppid, header.service
             )
             return
+        if header.service not in self._scopes.get(verdict.tool, frozenset()):
+            self._refuse_scope(conn, header.service, verdict)
+            return
         if self.state() == EXPIRED:
             self._reply(conn, {"ok": False, "code": "expired"})
             self._control(verdict.pid, verdict.ppid, verdict.tool, "request", "expired")
             return
         self._handler.handle(
-            header, stream, conn, tool=verdict.tool, pid=verdict.pid, ppid=verdict.ppid
+            header,
+            stream,
+            conn,
+            tool=verdict.tool,
+            pid=verdict.pid,
+            ppid=verdict.ppid,
+            still_open=lambda: not self._stopping and self.state() != EXPIRED,
         )
 
     def _status(self, conn: PipeConnection) -> None:
@@ -331,23 +351,38 @@ class WindowsServer:
         shown = service if service in self._services else "-"
         self._line(shown, pid, ppid, "none", "-", code)
 
-    def _control(self, pid: int, ppid: int, tool: str, verb: str, result: str) -> None:
-        self._line("-", pid, ppid, tool, verb, result)
+    def _refuse_scope(
+        self, conn: PipeConnection, service: str, verdict: WindowsVerdict
+    ) -> None:
+        self._reply(conn, {"ok": False, "code": "peer-refused"})
+        shown = service if service in self._services else "-"
+        self._audit(
+            self._text(
+                shown, verdict.pid, verdict.ppid, verdict.tool, "-", "peer-refused"
+            )
+            + " why=scope"
+        )
 
     def _line(
         self, service: str, pid: int, ppid: int, tool: str, method: str, result: str
     ) -> None:
-        self._audit(
-            audit_line(
-                self._stamp(),
-                service=service,
-                pid=pid,
-                ppid=ppid,
-                tool=tool,
-                method=method,
-                host="-",
-                path="-",
-                outcome=Outcome(result=result),
-                seconds=0.0,
-            )
+        self._audit(self._text(service, pid, ppid, tool, method, result))
+
+    def _text(
+        self, service: str, pid: int, ppid: int, tool: str, method: str, result: str
+    ) -> str:
+        return audit_line(
+            self._stamp(),
+            service=service,
+            pid=pid,
+            ppid=ppid,
+            tool=tool,
+            method=method,
+            host="-",
+            path="-",
+            outcome=Outcome(result=result),
+            seconds=0.0,
         )
+
+    def _control(self, pid: int, ppid: int, tool: str, verb: str, result: str) -> None:
+        self._line("-", pid, ppid, tool, verb, result)

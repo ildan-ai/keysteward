@@ -25,6 +25,9 @@ else:
     from test_broker import rig, short_dir  # noqa: F401
     from test_launcher_native import launcher_binary, native  # noqa: F401
     from test_packaging import dist, installed  # noqa: F401
+    from test_unix_proxy import make  # noqa: F401
+    from test_unix_proxy_tls import rigs  # noqa: F401
+    from test_win_tls import pki, servers  # noqa: F401
 
 
 if sys.platform != "win32":

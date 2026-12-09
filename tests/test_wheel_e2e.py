@@ -21,6 +21,8 @@ def test_every_console_script_answers_help_with_a_usage_line(installed, name, fl
     )
     assert done.returncode == 0
     assert done.stdout.startswith("usage: ")
+    if name == "key-broker-request":
+        assert done.stdout.startswith("usage: key-broker-request")
     assert done.stderr == ""
 
 

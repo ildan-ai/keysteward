@@ -14,7 +14,7 @@ import signal
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from keysteward import config as cfg
 from keysteward.audit import beat_writer, make_elapsed
@@ -24,6 +24,7 @@ from keysteward.errors import BrokerError
 from keysteward.harden import harden, refuse_weak_ptrace_scope
 from keysteward.peer import make_inspector, start_notes
 from keysteward.peer.base import PeerVerifier
+from keysteward.proxy import ProxyHandler
 from keysteward.ratelimit import read_limiter
 from keysteward.rotating_log import RotatingLog, follow_stdio
 from keysteward.runners import make_op_checker
@@ -31,6 +32,21 @@ from keysteward.server import Server, run_until_done
 from keysteward.table import KeyTable
 
 KEY_BROKER_READY_FD = "KEY_BROKER_READY_FD"
+
+
+def _stamp() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _proxy_factory(
+    config: cfg.Config, table: KeyTable
+) -> "Callable[[Callable[[str], None]], ProxyHandler]":
+    """Build the one request handler, with the server's own audit writer."""
+
+    def factory(log: Callable[[str], None]) -> ProxyHandler:
+        return ProxyHandler(config, table, log=log, stamp=_stamp)
+
+    return factory
 
 
 def _send_ready_on_fd() -> None:
@@ -122,6 +138,7 @@ def main(argv: List[str]) -> int:
             elapsed=elapsed,
             max_seconds=config.max_seconds,
             limiter=limiter,
+            proxy_factory=(_proxy_factory(config, table) if config.proxies else None),
         )
         # The lock first, so a second start never asks for a second fingerprint.
         server.acquire()
@@ -170,6 +187,11 @@ def main(argv: List[str]) -> int:
         f"source={hour_source},{minute_source}"
     )
     _log(f"serving {', '.join(table.names())}")
+    if config.proxies:
+        _log(
+            "proxy serving "
+            + ", ".join(name for name in config.services if name in config.proxies)
+        )
     try:
         run_until_done(
             server,
