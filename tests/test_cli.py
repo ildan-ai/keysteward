@@ -25,6 +25,9 @@ from test_broker import (
     write_tool,
 )
 
+if sys.platform != "win32":
+    from ptyrun import run_in_terminal
+
 
 def pid_of(env: Dict[str, str]) -> int:
     pidfile = Path(env["XDG_STATE_HOME"]) / "key-broker" / "pid"
@@ -39,19 +42,21 @@ def broker(short_dir):
             "the daemon refuses to serve on Linux until the peer check is measured there"
         )
     env = start_env(short_dir, KEY_BROKER_STAND_IN_VALUE=SENTINEL)
-    started = subprocess.run(START_ARGV, capture_output=True, env=env, timeout=60)
-    assert started.returncode == 0, started.stderr
-    yield env, started
-    stopped = subprocess.run(STOP_ARGV, capture_output=True, env=env, timeout=60)
-    assert stopped.returncode == 0, (
-        f"stop failed: returncode={stopped.returncode} "
-        f"stdout={stopped.stdout!r} stderr={stopped.stderr!r}"
-    )
+    try:
+        started = run_in_terminal(START_ARGV, capture_output=True, env=env, timeout=60)
+        assert started.returncode == 0, started.stderr
+        yield env, started
+    finally:
+        stopped = run_in_terminal(STOP_ARGV, capture_output=True, env=env, timeout=60)
+        assert stopped.returncode == 0, (
+            f"stop failed: returncode={stopped.returncode} "
+            f"stdout={stopped.stdout!r} stderr={stopped.stderr!r}"
+        )
 
 
 def test_a_second_start_refuses_and_asks_for_no_second_approval(short_dir, broker):
     env, _ = broker
-    again = subprocess.run(START_ARGV, capture_output=True, env=env, timeout=60)
+    again = run_in_terminal(START_ARGV, capture_output=True, env=env, timeout=60)
     assert again.returncode == 1
     assert b"already running" in again.stderr
     # One read of the keys, so one prompt: the daemon announced itself once.
@@ -78,7 +83,7 @@ def test_start_refuses_for_a_marker_the_config_adds(short_dir):
             }
         )
     )
-    result = subprocess.run(START_ARGV, capture_output=True, env=env, timeout=60)
+    result = run_in_terminal(START_ARGV, capture_output=True, env=env, timeout=60)
     assert result.returncode == 1
     assert b"operator's act" in result.stderr
     assert not (short_dir / "state" / "key-broker" / "pid").exists()
@@ -133,7 +138,7 @@ def test_stop_never_signals_a_process_whose_start_time_does_not_match(short_dir)
         (state / "pid").write_text(
             f"{other.pid}\nThu Jan  1 00:00:00 1970\n{command}\n"
         )
-        result = subprocess.run(STOP_ARGV, capture_output=True, env=env, timeout=60)
+        result = run_in_terminal(STOP_ARGV, capture_output=True, env=env, timeout=60)
         assert result.returncode == 0
         assert b"nothing was signalled" in result.stdout
         assert other.poll() is None
@@ -152,7 +157,7 @@ def test_stop_never_signals_a_program_that_is_not_the_daemon(short_dir):
         started = cli._ps(sleeper.pid, "lstart")
         command = cli._ps(sleeper.pid, "command")
         (state / "pid").write_text(f"{sleeper.pid}\n{started}\n{command}\n")
-        result = subprocess.run(STOP_ARGV, capture_output=True, env=env, timeout=60)
+        result = run_in_terminal(STOP_ARGV, capture_output=True, env=env, timeout=60)
         assert b"nothing was signalled" in result.stdout
         assert sleeper.poll() is None
     finally:
@@ -162,7 +167,7 @@ def test_stop_never_signals_a_program_that_is_not_the_daemon(short_dir):
 
 def test_stop_with_no_pid_file_says_so(short_dir):
     env = start_env(short_dir)
-    result = subprocess.run(STOP_ARGV, capture_output=True, env=env, timeout=60)
+    result = run_in_terminal(STOP_ARGV, capture_output=True, env=env, timeout=60)
     assert result.returncode == 0
     assert result.stdout == b"no key broker is running\n"
 

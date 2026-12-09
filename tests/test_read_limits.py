@@ -11,6 +11,7 @@ import math
 import re
 import socket
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -44,6 +45,9 @@ from test_broker import (
 )
 from test_win_config import BASE as WINDOWS_BASE
 from winfakes import FakeWin32
+
+if sys.platform != "win32":
+    from ptyrun import run_in_terminal
 
 HOUR_KEY = "max_reads_per_hour"
 MINUTE_KEY = "max_reads_per_service_per_minute"
@@ -1034,6 +1038,8 @@ KNOWN_FILE_CALLS = {
     "rotating_log: os.rename(self._path)",
     "linux: open(os.path.join(folder, name))",
     "linux: open(os.path.join(folder, 'stat'))",
+    # The session checks read the parent pid and terminal of each ancestor from the kernel's stat file.
+    "session: open(os.path.join(folder, 'stat'))",
     # The launcher's children, so a child forked before the launcher started is refused.
     "linux: open(os.path.join(folder, 'task', task, 'children'))",
     # The launcher: its digest, its interpreter's first bytes, a read of the Yama
@@ -1087,8 +1093,8 @@ def test_a_start_status_stop_cycle_leaves_the_config_byte_for_byte(short_dir):
     path = write_config(where, **{HOUR_KEY: 7, MINUTE_KEY: 3})
     before = path.read_bytes()
     env = start_env(short_dir, KEY_BROKER_CONFIG=str(path))
-    started = subprocess.run(START_ARGV, capture_output=True, env=env, timeout=60)
     try:
+        started = run_in_terminal(START_ARGV, capture_output=True, env=env, timeout=60)
         assert started.returncode == 0, started.stderr
         out = started.stdout.decode()
         assert RAISED_LIMITS_LINE in out
@@ -1101,7 +1107,7 @@ def test_a_start_status_stop_cycle_leaves_the_config_byte_for_byte(short_dir):
             "reads_per_service_per_minute=3 source=config,config"
         ) in log
     finally:
-        stopped = subprocess.run(STOP_ARGV, capture_output=True, env=env, timeout=60)
+        stopped = run_in_terminal(STOP_ARGV, capture_output=True, env=env, timeout=60)
     assert stopped.returncode == 0 and b"stopped" in stopped.stdout
     assert path.read_bytes() == before
 

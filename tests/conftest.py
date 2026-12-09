@@ -21,7 +21,7 @@ if sys.platform == "win32":
         if not path.name.startswith(WINDOWS_MODULES)
     )
 else:
-    from daemon_guard import no_leaked_daemon  # noqa: F401
+    from daemon_guard import no_daemon_outlives_session, no_leaked_daemon  # noqa: F401
     from test_broker import rig, short_dir  # noqa: F401
     from test_launcher_native import launcher_binary, native  # noqa: F401
     from test_packaging import dist, installed  # noqa: F401
@@ -31,6 +31,59 @@ else:
 
 
 if sys.platform != "win32":
+
+    @pytest.fixture(autouse=True)
+    def fake_session_checks(request):
+        """No-op the session checks unless the module asked for the real ones.
+
+        The commands and the daemon run `session.verify_start` and
+        `session.verify_daemon` beside the agent markers; a module that sets
+        `REAL_SESSION_CHECKS = True` keeps the real kernel walks, every other
+        module gets no-ops so its tests never depend on how pytest was started.
+
+        The `monkeypatch` fixture is not requested: that would tie this
+        autouse fixture's patches to the test's own monkeypatch instance and
+        force it to be created before the later `no_leaked_daemon` fixture,
+        leaving the test's patches active when the daemon guard tears down.
+        A private context instead undoes the patches at this fixture's own
+        teardown.
+        """
+        module = getattr(request.node, "module", None)
+        if getattr(module, "REAL_SESSION_CHECKS", False):
+            yield
+            return
+        from keysteward import session
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(session, "verify_start", lambda *args, **kwargs: None)
+            patch.setattr(session, "verify_daemon", lambda *args, **kwargs: None)
+            yield
+
+    @pytest.fixture(autouse=True)
+    def test_process_stays_dumpable(request):
+        """The test process must stay dumpable across every test.
+
+        A test that hardens the test process sets PR_SET_DUMPABLE to 0 on it,
+        so its exe link becomes unreadable to its own uid and every later
+        ancestry check would refuse it as unreadable. Restore the flag and
+        fail if a test changed it.
+        """
+        if not sys.platform.startswith("linux"):
+            yield
+            return
+        import ctypes
+
+        prctl = ctypes.CDLL(None).prctl
+        before = prctl(3, 0, 0, 0, 0)
+        yield
+        after = prctl(3, 0, 0, 0, 0)
+        if after != before:
+            prctl(4, before, 0, 0, 0)
+            pytest.fail(
+                f"{request.node.nodeid} made the test process non-dumpable: "
+                "a test must not harden the test process, because every later "
+                "ancestry check would then refuse it as unreadable"
+            )
 
     @pytest.fixture(autouse=True)
     def fake_interpreter_root():
