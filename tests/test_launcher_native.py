@@ -30,7 +30,7 @@ from keysteward.peer import launch as plaunch
 from keysteward.peer import linux as plinux
 from keysteward.trust import check_trusted_path
 from launcher_support import Conn
-from test_broker import Rig, run_as
+from test_broker import FIVE, Rig, run_as
 
 REPO = Path(__file__).resolve().parent.parent
 SOURCE = REPO / "native" / "ks-launch.c"
@@ -188,7 +188,12 @@ class Live:
         self.tool = write_tool(self.bin, "tool", self.launcher, ASK)
         self.pin = plaunch.load_pin(os.getuid(), str(native))
         self.sanctioned = {"tool": str(self.tool), **(extra or {})}
-        self.rig = Rig(short_dir, self.verifier(), name="live")
+        self.rig = Rig(
+            short_dir,
+            self.verifier(),
+            scopes={name: tuple(FIVE) for name in self.sanctioned},
+            name="live",
+        )
 
     def verifier(
         self,
@@ -465,6 +470,7 @@ def test_the_same_forgery_passes_the_argv_reading_rules_so_the_proof_can_fail(
             os.getuid(),
             interpreter_roots=("/",),
         ),
+        scopes={name: tuple(FIVE) for name in live.sanctioned},
         name="old",
     )
     try:
@@ -529,7 +535,12 @@ def run_prior_child(
     waiter = write_tool(live.bin, "waiter", live.launcher, WAIT)
     live.sanctioned["waiter"] = str(waiter)
     live.rig.server.stop()
-    live.rig = Rig(short_dir, live.verifier(), name="prior")
+    live.rig = Rig(
+        short_dir,
+        live.verifier(),
+        scopes={name: tuple(FIVE) for name in live.sanctioned},
+        name="prior",
+    )
     child, parent = short_dir / "child.py", short_dir / "parent.py"
     child.write_text(PRIOR_CHILD)
     parent.write_text(PRIOR_PARENT)

@@ -487,8 +487,9 @@ def make_env(tmp_path, monkeypatch):
 CONFIG_TEXT = f"""
 services = ["alpha"]
 user_sid = "{USER_SID}"
-[sanctioned]
-tool = 'C:\\Tools\\tool.exe'
+[sanctioned.tool]
+path = 'C:\\Tools\\tool.exe'
+services = ["alpha"]
 [proxy.alpha]
 host = "api.example.com"
 header = "Authorization"

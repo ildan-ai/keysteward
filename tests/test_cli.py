@@ -67,7 +67,13 @@ def test_start_refuses_for_a_marker_the_config_adds(short_dir):
         toml_text(
             {
                 "services": ["EXAMPLE_API_KEY"],
-                "sanctioned": {"my-llm-cli": str(tool)},
+                "get_services": ["EXAMPLE_API_KEY"],
+                "sanctioned": {
+                    "my-llm-cli": {
+                        "path": str(tool),
+                        "services": ["EXAMPLE_API_KEY"],
+                    }
+                },
                 "agent_env_markers": ["MY_AGENT_MARKER"],
             }
         )

@@ -1,10 +1,11 @@
 """The sanctioned names come from config and the code names no tool."""
 
 import ast
+import json
 import os
 import re
 from pathlib import Path
-from typing import List
+from typing import List, Tuple
 
 import pytest
 
@@ -15,11 +16,22 @@ from test_broker import SRC, proc, toml_text, verifier_for, write_tool
 SANCTION_VARIABLE = re.compile(r"SANCTION|TOOL_NAMES")
 
 
-def config_with(short_dir: Path, sanctioned_toml: str) -> str:
+def config_with(short_dir: Path, entries: List[Tuple[str, str]]) -> str:
+    """A 0.2 config: each entry is a TOML table key and the tool path it names."""
+    lines = [
+        'services = ["EXAMPLE_API_KEY"]',
+        'get_services = ["EXAMPLE_API_KEY"]',
+        "",
+        "[sanctioned]",
+    ]
+    for key, tool in entries:
+        lines += [
+            f"[sanctioned.{key}]",
+            f"path = {json.dumps(tool)}",
+            'services = ["EXAMPLE_API_KEY"]',
+        ]
     path = short_dir / "config.toml"
-    path.write_text(
-        'services = ["EXAMPLE_API_KEY"]\n\n[sanctioned]\n' + sanctioned_toml
-    )
+    path.write_text("\n".join(lines) + "\n")
     path.chmod(0o600)
     return str(path)
 
@@ -39,7 +51,7 @@ def config_with(short_dir: Path, sanctioned_toml: str) -> str:
 )
 def test_a_name_outside_the_rule_is_refused_with_its_reason(short_dir, key):
     tool = write_tool(short_dir, "example-tool")
-    path = config_with(short_dir, f'{key} = "{tool}"\n')
+    path = config_with(short_dir, [(key, str(tool))])
     with pytest.raises(kerrors.BrokerError, match="sanctioned tool name .* is outside"):
         cfg.load_config(path)
 
@@ -48,41 +60,41 @@ def test_two_names_for_one_program_are_refused(short_dir):
     tool = write_tool(short_dir, "example-tool")
     link = short_dir / "other-name"
     link.symlink_to(tool)
-    path = config_with(short_dir, f'one = "{tool}"\ntwo = "{link}"\n')
+    path = config_with(short_dir, [("one", str(tool)), ("two", str(link))])
     with pytest.raises(kerrors.BrokerError, match="name the same program"):
         cfg.load_config(path)
 
 
 def test_a_relative_path_is_refused(short_dir):
-    path = config_with(short_dir, 'one = "bin/tool"\n')
+    path = config_with(short_dir, [("one", "bin/tool")])
     with pytest.raises(kerrors.BrokerError, match="needs an absolute path"):
         cfg.load_config(path)
 
 
 @pytest.mark.parametrize("count", [0, 17])
 def test_the_table_holds_one_to_sixteen_entries(short_dir, count):
-    lines = ""
+    entries = []
     for index in range(count):
         tool = write_tool(short_dir, f"tool-{index}")
-        lines += f'tool-{index} = "{tool}"\n'
-    path = config_with(short_dir, lines)
+        entries.append((f'"tool-{index}"', str(tool)))
+    path = config_with(short_dir, entries)
     with pytest.raises(kerrors.BrokerError, match="1 to 16 tool paths"):
         cfg.load_config(path)
 
 
 def test_sixteen_entries_load(short_dir):
-    lines = ""
+    entries = []
     for index in range(16):
         tool = write_tool(short_dir, f"tool-{index}")
-        lines += f'tool-{index} = "{tool}"\n'
-    assert len(cfg.load_config(config_with(short_dir, lines)).sanctioned) == 16
+        entries.append((f'"tool-{index}"', str(tool)))
+    assert len(cfg.load_config(config_with(short_dir, entries)).sanctioned) == 16
 
 
 def test_names_that_are_not_the_old_three_load_and_are_served(short_dir):
     first = write_tool(short_dir, "acme-cli")
     second = write_tool(short_dir, "nightly_job")
     config = cfg.load_config(
-        config_with(short_dir, f'acme-cli = "{first}"\nnightly_job = "{second}"\n')
+        config_with(short_dir, [("acme-cli", str(first)), ("nightly_job", str(second))])
     )
     assert set(config.sanctioned) == {"acme-cli", "nightly_job"}
     procs = {10: proc(10, 1, str(second), ("nightly_job",))}
@@ -138,7 +150,13 @@ def test_a_marker_name_outside_the_rule_is_refused(short_dir):
     text = toml_text(
         {
             "services": ["EXAMPLE_API_KEY"],
-            "sanctioned": {"my-llm-cli": str(tool)},
+            "get_services": ["EXAMPLE_API_KEY"],
+            "sanctioned": {
+                "my-llm-cli": {
+                    "path": str(tool),
+                    "services": ["EXAMPLE_API_KEY"],
+                }
+            },
             "agent_env_markers": ["lowercase"],
         }
     )

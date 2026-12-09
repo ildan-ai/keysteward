@@ -118,8 +118,14 @@ def test_each_answer_line_is_pinned_byte_for_byte(rig, short_dir, code):
 
 
 def test_the_code_list_and_the_size_limit_are_pinned():
-    assert list(kserver.CODES) == GOLDEN["codes"]
-    assert list(client.CODES) == GOLDEN["codes"]
+    # The 0.1 answer contract is pinned: the code lists without the 0.2
+    # `proxy-only` code are the golden list, in order, and `proxy-only` is a
+    # later addition on both sides and in no golden list.
+    assert [c for c in kserver.CODES if c != "proxy-only"] == GOLDEN["codes"]
+    assert [c for c in client.CODES if c != "proxy-only"] == GOLDEN["codes"]
+    assert "proxy-only" in kserver.CODES
+    assert "proxy-only" in client.CODES
+    assert "proxy-only" not in GOLDEN["codes"]
     assert kserver.MAX_REQUEST_BYTES == GOLDEN["max_request_bytes"]
 
 

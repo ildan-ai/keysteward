@@ -73,7 +73,12 @@ def raw_config(directory: Path, *lines: str) -> Path:
     """A valid config whose top-level lines include the given raw TOML lines."""
     tool = write_tool(directory)
     text = toml_text({"services": list(FIVE)}) + "\n".join(lines) + "\n"
-    text += toml_text({"sanctioned": {"my-llm-cli": str(tool)}})
+    text += toml_text(
+        {
+            "get_services": list(FIVE),
+            "sanctioned": {"my-llm-cli": {"path": str(tool), "services": list(FIVE)}},
+        }
+    )
     return write_config_text(directory, text)
 
 
@@ -306,7 +311,9 @@ def test_no_environment_variable_changes_a_limit(short_dir, monkeypatch):
 def test_a_ceiling_key_and_a_limits_table_are_refused_on_macos_and_linux(short_dir):
     with pytest.raises(BrokerError, match="unknown config field max_reads_ceiling"):
         cfg.load_config(str(write_config(short_dir, max_reads_ceiling=5000)))
-    with pytest.raises(BrokerError, match="limits is for Windows only"):
+    # [limits] lowers only where a proxy table exists; none is here.
+    limits_line = "limits needs at least one [proxy.<SERVICE>] table"
+    with pytest.raises(BrokerError, match=re.escape(limits_line)):
         cfg.load_config(str(write_config(short_dir, limits={"per_hour": 5000})))
 
 
@@ -377,6 +384,8 @@ def test_a_server_refuses_a_limiter_built_past_a_ceiling(short_dir, limiter):
             log=lambda line: None,
             elapsed=lambda: 0.0,
             max_seconds=3600.0,
+            scopes={"my-llm-cli": FIVE},
+            get_services=FIVE,
             limiter=limiter(),
         )
 
@@ -393,6 +402,8 @@ def test_a_server_accepts_a_limiter_at_the_ceilings_and_defaults_without_one(
             log=lambda line: None,
             elapsed=lambda: 0.0,
             max_seconds=3600.0,
+            scopes={"my-llm-cli": FIVE},
+            get_services=FIVE,
             limiter=limiter,
         )
 
@@ -680,6 +691,12 @@ def test_start_prints_the_default_limits_after_the_tools_and_before_the_launch(
     assert rest == [
         ("out", "sanctioned tools this start will serve:"),
         ("out", f"  my-llm-cli: {short_dir / 'my-llm-cli'}"),
+        ("out", f"    services: {', '.join(FIVE)}"),
+        (
+            "out",
+            "these services give the key to the listed program: " + ", ".join(FIVE),
+        ),
+        ("out", "these services are served by proxy: none"),
         ("out", DEFAULT_LIMITS_LINE),
         ("launch",),
     ]

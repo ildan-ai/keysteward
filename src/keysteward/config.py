@@ -49,12 +49,26 @@ CONFIG_KEYS = frozenset(
         "user_sid",
         "proxy",
         "limits",
+        "get_services",
+        "agent_programs",
         HOUR_KEY,
         SERVICE_MINUTE_KEY,
     }
 )
 # Fields that mean something only to the Windows service; elsewhere they are refused.
-WINDOWS_ONLY_KEYS = ("user_sid", "proxy", "limits")
+WINDOWS_ONLY_KEYS = ("user_sid",)
+# Keys the Unix broker reads and the Windows service refuses: no service there
+# hands out a key, and nothing there reads a program list.
+UNIX_ONLY_KEYS = ("get_services", "agent_programs")
+# Why each of those is refused on Windows, in the walk.
+WINDOWS_KEY_REFUSALS = {
+    "get_services": (
+        "get_services is not accepted on Windows; no service there hands out a key"
+    ),
+    "agent_programs": (
+        "agent_programs is not accepted on Windows; nothing there reads it"
+    ),
+}
 # The Windows service returns no key, so these limit nothing there; its own
 # [limits] table bounds the proxy.
 READ_LIMIT_KEYS = (HOUR_KEY, SERVICE_MINUTE_KEY)
@@ -153,6 +167,13 @@ class Config:
     user_sid: Optional[str] = None
     proxies: Dict[str, ProxyService] = field(default_factory=dict)
     limits: ProxyLimits = DEFAULT_LIMITS
+    # The services the broker hands a key to the listed program for, in
+    # `services` order; empty on Windows, where no service hands out a key.
+    get_services: Tuple[str, ...] = ()
+    # The services each sanctioned tool may ask for, in config order.
+    scopes: Dict[str, Tuple[str, ...]] = field(default_factory=dict)
+    # Programs outside the sanctioned list that a key may be handed to.
+    agent_programs: Tuple[str, ...] = ()
     max_reads_per_hour: int = TOTAL_PER_HOUR
     max_reads_per_service_per_minute: int = PER_SERVICE_PER_MINUTE
     # Where each read limit came from: "config" for a key the file sets.
@@ -277,23 +298,64 @@ def _name_list(
     return tuple(names)
 
 
+def _has_control_character(path: str) -> bool:
+    """NUL, CR, LF and every other C0 or C1 control character, or DEL.
+
+    No program path the kernel reports holds one, and a NUL makes the os.path
+    calls raise instead of refuse, so a configured path with one is refused at
+    load with its own line.
+    """
+    return any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in path)
+
+
 def _sanctioned_table(
-    raw: Dict[str, Any], win: Optional[Win32] = None
-) -> Dict[str, str]:
+    raw: Dict[str, Any], services: Tuple[str, ...], win: Optional[Win32] = None
+) -> Tuple[Dict[str, str], Dict[str, Tuple[str, ...]]]:
     table = raw.get("sanctioned")
     if not isinstance(table, dict) or not 1 <= len(table) <= MAX_SANCTIONED:
         raise BrokerError(
             f"sanctioned must be a table of 1 to {MAX_SANCTIONED} tool paths"
         )
     seen: Dict[str, str] = {}
-    for name, tool in table.items():
+    paths: Dict[str, str] = {}
+    scopes: Dict[str, Tuple[str, ...]] = {}
+    absolute = ntpath.isabs if win else os.path.isabs
+    for name, entry in table.items():
         if not SANCTIONED_NAME.fullmatch(name):
             raise BrokerError(
                 f"sanctioned tool name {name!r} is outside {SANCTIONED_NAME.pattern}"
             )
-        absolute = ntpath.isabs if win else os.path.isabs
+        if not isinstance(entry, dict):
+            raise BrokerError(
+                f"sanctioned.{name} must be a table with path and services; "
+                "the string form gave every listed program every key"
+            )
+        if "path" not in entry:
+            raise BrokerError(f"sanctioned.{name} needs path")
+        tool = entry["path"]
+        if isinstance(tool, str) and _has_control_character(tool):
+            raise BrokerError(f"sanctioned.{name}.path holds a control character")
         if not isinstance(tool, str) or not absolute(tool):
             raise BrokerError(f"sanctioned tool {name} needs an absolute path")
+        listed = entry.get("services")
+        if (
+            not isinstance(listed, list)
+            or not 1 <= len(listed) <= MAX_SERVICES
+            or not all(isinstance(item, str) for item in listed)
+        ):
+            raise BrokerError(
+                f"sanctioned.{name} needs services, a list of 1 to 16 service names"
+            )
+        for item in listed:
+            if item not in services:
+                raise BrokerError(
+                    f"sanctioned.{name} names {item}, which is not in services"
+                )
+            if listed.count(item) > 1:
+                raise BrokerError(f"sanctioned.{name} lists {item} twice")
+        for key in entry:
+            if key not in ("path", "services"):
+                raise BrokerError(f"unknown field {key} in sanctioned.{name}")
         # Windows paths are case-insensitive, so two spellings are one program.
         real = ntpath.normcase(win.realpath(tool)) if win else os.path.realpath(tool)
         if real in seen:
@@ -301,7 +363,97 @@ def _sanctioned_table(
                 f"sanctioned tools {seen[real]} and {name} name the same program"
             )
         seen[real] = name
-    return dict(table)
+        paths[name] = tool
+        scopes[name] = tuple(listed)
+    return paths, scopes
+
+
+def _get_services(raw: Dict[str, Any], services: Tuple[str, ...]) -> Tuple[str, ...]:
+    names = raw.get("get_services")
+    if names is None:
+        return ()
+    if not isinstance(names, list) or not 0 <= len(names) <= MAX_SERVICES:
+        raise BrokerError("get_services must be a list of 0 to 16 names")
+    for name in names:
+        if not isinstance(name, str) or not SERVICE_NAME.fullmatch(name):
+            raise BrokerError(
+                f"get_services holds a name outside {SERVICE_NAME.pattern}"
+            )
+    for name in names:
+        if names.count(name) > 1:
+            raise BrokerError(f"get_services lists {name} twice")
+        if name not in services:
+            raise BrokerError(f"get_services names {name}, which is not in services")
+    return tuple(names)
+
+
+def _split_modes(
+    raw: Dict[str, Any], services: Tuple[str, ...]
+) -> Tuple[Dict[str, ProxyService], Tuple[str, ...]]:
+    """The proxy tables and the get list, each service in exactly one mode."""
+    tables = raw.get("proxy")
+    if tables is not None and not isinstance(tables, dict):
+        raise BrokerError("proxy must be a table")
+    tables = tables or {}
+    for name in tables:
+        if name not in services:
+            raise BrokerError(f"proxy.{name} names a service that is not in services")
+    gets = _get_services(raw, services)
+    get_set = set(gets)
+    for name in services:
+        if name in get_set and name in tables:
+            raise BrokerError(
+                f"{name} is in get_services and has a [proxy.{name}] table; "
+                "choose one mode"
+            )
+        if name not in get_set and name not in tables:
+            raise BrokerError(
+                f"{name} has no [proxy.{name}] table; add one, or list it in "
+                "get_services to hand the key to the listed program"
+            )
+    proxies = {name: _proxy_service(name, tables[name]) for name in tables}
+    return proxies, tuple(name for name in services if name in get_set)
+
+
+def _agent_programs(raw: Dict[str, Any]) -> Tuple[str, ...]:
+    """The listed agent programs as the kernel reports them: resolved, no repeats.
+
+    Each entry is absolute and plain, with no control character, and is
+    resolved with realpath here, as a sanctioned path is: the kernel names a
+    running program by its resolved path, so an entry kept as a symlink
+    (Homebrew and usr-merge layouts) would never match it.
+    """
+    if "agent_programs" not in raw:
+        return ()
+    paths = raw["agent_programs"]
+    if not isinstance(paths, list) or not 1 <= len(paths) <= MAX_SERVICES:
+        raise BrokerError("agent_programs must be a list of 1 to 16 absolute paths")
+    for path in paths:
+        if isinstance(path, str) and _has_control_character(path):
+            raise BrokerError("agent_programs holds a path with a control character")
+        if (
+            not isinstance(path, str)
+            or len(path) > MAX_PATH_LENGTH
+            or not os.path.isabs(path)
+            or os.path.normpath(path) != path
+            or "//" in path
+        ):
+            raise BrokerError(
+                "agent_programs holds a path that is not absolute and plain "
+                "(no .., ., or doubled slash)"
+            )
+    if len(set(paths)) != len(paths):
+        raise BrokerError("agent_programs holds a duplicate path")
+    resolved: Dict[str, str] = {}
+    for path in paths:
+        real = os.path.realpath(path)
+        if real in resolved:
+            raise BrokerError(
+                f"agent_programs entries {resolved[real]} and {path} "
+                "name the same program"
+            )
+        resolved[real] = path
+    return tuple(resolved)
 
 
 def _interpreters(raw: Dict[str, Any]) -> Tuple[str, ...]:
@@ -320,6 +472,8 @@ def _interpreters(raw: Dict[str, Any]) -> Tuple[str, ...]:
             f"interpreters must be a list of 1 to {MAX_INTERPRETERS} absolute paths"
         )
     for path in paths:
+        if isinstance(path, str) and _has_control_character(path):
+            raise BrokerError("interpreters holds a path with a control character")
         if (
             not isinstance(path, str)
             or len(path) > MAX_PATH_LENGTH
@@ -503,6 +657,8 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
     for name in raw:
         if name not in CONFIG_KEYS:
             raise BrokerError(f"unknown config field {name}")
+        if on_windows and name in UNIX_ONLY_KEYS:
+            raise BrokerError(WINDOWS_KEY_REFUSALS[name])
         if name in WINDOWS_ONLY_KEYS and not on_windows:
             raise BrokerError(f"{name} is for Windows only")
         if name in READ_LIMIT_KEYS and on_windows:
@@ -510,7 +666,17 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
                 f"{name} is for macOS and Linux only; on Windows use [limits]"
             )
     services = _name_list(raw, "services", SERVICE_NAME, MAX_SERVICES)
-    sanctioned = _sanctioned_table(raw, win)
+    if on_windows:
+        proxies: Dict[str, ProxyService] = _proxies(raw, services)
+        limits = _limits(raw)
+        gets: Tuple[str, ...] = ()
+    else:
+        proxies, gets = _split_modes(raw, services)
+        if not proxies and "limits" in raw:
+            raise BrokerError("limits needs at least one [proxy.<SERVICE>] table")
+        limits = _limits(raw)
+    sanctioned, scopes = _sanctioned_table(raw, services, win)
+    agent_programs = _agent_programs(raw) if not on_windows else ()
     markers: Tuple[str, ...] = ()
     if "agent_env_markers" in raw:
         markers = _name_list(raw, "agent_env_markers", AGENT_MARKER_NAME, 64)
@@ -542,17 +708,15 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
     if on_windows:
         if override is not None:
             pipe_name(override if isinstance(override, str) else "", "socket")
+    elif isinstance(override, str) and _has_control_character(override):
+        raise BrokerError("socket holds a control character")
     elif override is not None and (
         not isinstance(override, str) or not os.path.isabs(override)
     ):
         raise BrokerError("socket must be an absolute path")
     windows: Dict[str, Any] = {}
     if on_windows:
-        windows = {
-            "user_sid": _user_sid(raw),
-            "proxies": _proxies(raw, services),
-            "limits": _limits(raw),
-        }
+        windows = {"user_sid": _user_sid(raw)}
     return Config(
         services=services,
         sanctioned=sanctioned,
@@ -564,6 +728,11 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
         socket_override=override,
         agent_env_markers=markers,
         interpreters=interpreters,
+        proxies=proxies,
+        limits=limits,
+        get_services=gets,
+        scopes=scopes,
+        agent_programs=agent_programs,
         max_reads_per_hour=reads_per_hour,
         max_reads_per_service_per_minute=reads_per_minute,
         read_limit_sources=(
