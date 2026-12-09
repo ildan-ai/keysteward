@@ -4,7 +4,7 @@ All notable changes are recorded here. The format follows Keep a Changelog and t
 
 ## [0.2.0]
 
-This release breaks a 0.1 config on purpose, and a 0.1 config is refused at start with a one-line message that names what to change. Windows is unchanged and does not serve. The release date is added when the tag is made.
+This release breaks a 0.1 config on purpose, and a 0.1 config is refused at start with a one-line message that names what to change. Windows is unchanged and does not serve. The release date is the date of the GitHub release for this version.
 
 ### Changed
 
@@ -36,7 +36,7 @@ This release breaks a 0.1 config on purpose, and a 0.1 config is refused at star
 
 ## [0.1.0]
 
-The first release. macOS and Linux serve. Windows ships and does not serve: `service install` refuses and says why, so no service is created. A later release will serve once the Windows measurements in `docs/windows-measurements.md` have been recorded on a real machine. The release date is added when the tag is made.
+The first release. macOS and Linux serve. Windows ships and does not serve: `service install` refuses and says why, so no service is created. A later release will serve once the Windows measurements in `docs/windows-measurements.md` have been recorded on a real machine. The release date is the date of the GitHub release for this version.
 
 ### Changed
 

@@ -56,10 +56,13 @@ def _say(text: str, *, err: bool = False) -> None:
 
 
 def _ps(pid: int, field: str) -> Optional[str]:
-    """One `ps` field of a process, or None when no such process exists."""
+    """One `ps` field of a process, or None when no such process exists.
+
+    -ww keeps the command column whole: with no terminal, ps cuts it at 80 columns.
+    """
     env = {**os.environ, "LC_ALL": "C"}
     result = subprocess.run(
-        ["ps", "-o", f"{field}=", "-p", str(pid)],
+        ["ps", "-ww", "-o", f"{field}=", "-p", str(pid)],
         capture_output=True,
         text=True,
         env=env,
@@ -359,7 +362,10 @@ def start(version_info: Optional[Sequence[int]] = None) -> int:
 
 def _running_broker_pid() -> Optional[int]:
     listing = subprocess.run(
-        ["ps", "-eo", "pid=,command="], capture_output=True, text=True, check=False
+        ["ps", "-ww", "-eo", "pid=,command="],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     for line in listing.stdout.splitlines():
         pid, _, command = line.strip().partition(" ")

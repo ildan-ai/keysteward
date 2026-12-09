@@ -232,3 +232,31 @@ def test_the_status_command_prints_the_hint_when_nothing_runs(short_dir):
     result = subprocess.run(STATUS_ARGV, capture_output=True, env=env, timeout=60)
     assert result.returncode == 2
     assert re.search(rb"key-broker-start", result.stderr)
+
+
+def _record_ps_argv(monkeypatch):
+    """Capture every argv the cli hands to subprocess.run, answering like an empty ps."""
+    seen = []
+
+    def fake_run(argv, **kwargs):
+        seen.append(list(argv))
+        return subprocess.CompletedProcess(argv, 1, stdout="", stderr="")
+
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    return seen
+
+
+def test_ps_field_read_is_not_cut_at_80_columns(monkeypatch):
+    # With no terminal, a BSD or procps ps cuts the command column at 80 columns
+    # unless -ww is given, and a cut command no longer matches the daemon's shape.
+    seen = _record_ps_argv(monkeypatch)
+    cli._ps(1, "command")
+    assert seen and seen[0][0] == "ps"
+    assert "-ww" in seen[0]
+
+
+def test_process_listing_is_not_cut_at_80_columns(monkeypatch):
+    seen = _record_ps_argv(monkeypatch)
+    cli._running_broker_pid()
+    assert seen and seen[0][0] == "ps"
+    assert "-ww" in seen[0]
