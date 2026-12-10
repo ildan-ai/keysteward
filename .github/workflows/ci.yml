@@ -43,7 +43,7 @@ jobs:
       - name: Assert __version__, installed metadata and CHANGELOG agree
         shell: bash
         run: |
-          meta=$(python -c "from importlib.metadata import version; print(version('ildan-keysteward'))")
+          meta=$(python -c "from importlib.metadata import version; print(version('keysteward'))")
           attr=$(python -c "import keysteward; print(keysteward.__version__)")
           echo "metadata=$meta  __version__=$attr"
           if [ "$meta" != "$attr" ]; then
@@ -111,7 +111,7 @@ jobs:
           # exit 1 (no line left, the empty case below) but any other status
           # is an error and fails the step.
           /tmp/auditenv/bin/pip freeze > /tmp/frozen.txt
-          grep -viE '^ildan-keysteward|^-e ' /tmp/frozen.txt > /tmp/runtime-reqs.txt || [ "$?" -eq 1 ]
+          grep -viE '^keysteward($|[ =@])|^-e ' /tmp/frozen.txt > /tmp/runtime-reqs.txt || [ "$?" -eq 1 ]
           echo "runtime deps audited:"; cat /tmp/runtime-reqs.txt
           # The package declares no runtime dependencies today, so the list is
           # empty and there is nothing to audit. The step still resolves the

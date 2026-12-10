@@ -692,3 +692,37 @@ def test_the_cap_passing_during_the_upstream_connect_sends_no_key(service):
     assert answer(conn)["code"] == "expired", (
         f"the answer was not expired: {answer(conn)!r}"
     )
+
+
+OLD_STAND_IN_ENV = "KEY_BROKER_STAND_IN_VALUE"
+
+
+def test_the_old_selector_name_alone_serves_stand_in_values(service):
+    svc = service(environ={OLD_STAND_IN_ENV: SENTINEL})
+    reply = load(svc)
+    assert reply.get("code") != "not-loaded", reply
+    assert svc.table.names() != []
+
+
+def test_the_new_selector_wins_over_the_old_one(service):
+    svc = service(environ={sw.STAND_IN_ENV: SENTINEL, OLD_STAND_IN_ENV: ""})
+    reply = load(svc)
+    assert reply.get("code") != "not-loaded", reply
+    assert svc.table.names() != []
+
+
+def test_an_empty_new_selector_with_the_old_one_set_never_reads_the_backend(service):
+    svc = service(environ={sw.STAND_IN_ENV: "", OLD_STAND_IN_ENV: SENTINEL})
+    svc.as_entry()
+    reply = answer(svc.talk(control_bytes("load")))
+    assert reply["code"] == "not-loaded"
+    assert "plain ASCII token" in reply["reason"]
+    assert svc.table.names() == []
+
+
+def test_an_empty_old_selector_alone_never_reads_the_backend(service):
+    svc = service(environ={OLD_STAND_IN_ENV: ""})
+    svc.as_entry()
+    reply = answer(svc.talk(control_bytes("load")))
+    assert reply["code"] == "not-loaded"
+    assert "plain ASCII token" in reply["reason"]

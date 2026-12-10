@@ -55,7 +55,7 @@ jobs:
       - name: Assert __version__, installed metadata and CHANGELOG agree
         shell: bash
         run: |
-          meta=$(python -c "from importlib.metadata import version; print(version('ildan-keysteward'))")
+          meta=$(python -c "from importlib.metadata import version; print(version('keysteward'))")
           attr=$(python -c "import keysteward; print(keysteward.__version__)")
           echo "metadata=$meta  __version__=$attr"
           if [ "$meta" != "$attr" ]; then
@@ -287,8 +287,8 @@ jobs:
           /tmp/sbomenv/bin/pip install --quiet --upgrade 'pip==26.3'
           /tmp/sbomenv/bin/pip install --quiet dist/*-py3-none-any.whl
           pip install --quiet 'cyclonedx-bom==7.3.0'
-          cyclonedx-py environment /tmp/sbomenv --of JSON -o "sbom/ildan-keysteward-${ver}.cdx.json" --validate
-          python tools/add_launcher_to_sbom.py "sbom/ildan-keysteward-${ver}.cdx.json" dist/*manylinux*.whl
+          cyclonedx-py environment /tmp/sbomenv --of JSON -o "sbom/keysteward-${ver}.cdx.json" --validate
+          python tools/add_launcher_to_sbom.py "sbom/keysteward-${ver}.cdx.json" dist/*manylinux*.whl
       - name: Collect the launcher digests the release attaches
         shell: bash
         run: |
@@ -404,7 +404,7 @@ jobs:
         shell: bash
         run: |
           python tools/check_registry_wheels.py --before-publish --attempts 3 \
-            --dist dist --project ildan-keysteward --version "${GITHUB_REF_NAME#v}"
+            --dist dist --project keysteward --version "${GITHUB_REF_NAME#v}"
 
   publish:
     name: Publish to PyPI
@@ -415,7 +415,7 @@ jobs:
     # environment pypi). No API token is stored in repository secrets.
     environment:
       name: pypi
-      url: https://pypi.org/project/ildan-keysteward/
+      url: https://pypi.org/project/keysteward/
     permissions:
       id-token: write
     steps:
@@ -453,7 +453,7 @@ jobs:
         shell: bash
         run: |
           python tools/check_registry_wheels.py \
-            --dist dist --project ildan-keysteward --version "${GITHUB_REF_NAME#v}"
+            --dist dist --project keysteward --version "${GITHUB_REF_NAME#v}"
 
   # The `provenance` job attests the exact files the `github-release` job
   # attaches: the four distribution files, the SBOM and the two launcher digest

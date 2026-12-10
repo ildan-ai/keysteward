@@ -125,7 +125,7 @@ def test_a_final_job_compares_every_rebuilt_file_on_its_own():
     text = step["run"]
     env = yaml.safe_dump([step.get("env", {}), JOBS[last].get("env", {})])
     assert "--rebuilt" in text
-    assert "--project ildan-keysteward" in text
+    assert "--project keysteward" in text
     for flag in ("--version", "--repo"):
         match = re.search(flag + r'\s+"\$([A-Z_]+)"', text)
         assert match, text

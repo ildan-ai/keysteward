@@ -40,7 +40,7 @@ def broker(short_dir):
     gap = serving_gap()
     if gap:
         pytest.skip(gap)
-    env = start_env(short_dir, KEY_BROKER_STAND_IN_VALUE=SENTINEL)
+    env = start_env(short_dir, KEYSTEWARD_STAND_IN_VALUE=SENTINEL)
     try:
         started = run_in_terminal(START_ARGV, capture_output=True, env=env, timeout=60)
         assert started.returncode == 0, started.stderr

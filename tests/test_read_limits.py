@@ -161,7 +161,7 @@ def test_the_ceilings_themselves_load(short_dir):
 
 
 def plain_terminal(monkeypatch, short_dir: Path, config: Path) -> None:
-    for name in ("CLAUDECODE", "OPENCODE", "KEY_BROKER_STAND_IN_VALUE"):
+    for name in ("CLAUDECODE", "OPENCODE", "KEYSTEWARD_STAND_IN_VALUE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(short_dir / "state"))
     monkeypatch.setenv("KEY_BROKER_LOG", str(short_dir / "broker.log"))
@@ -449,7 +449,7 @@ def serve_in_process(
     plain_terminal(monkeypatch, short_dir, config)
     sock = str(short_dir / "run" / "b.sock")
     monkeypatch.setenv("KEY_BROKER_SOCKET", sock)
-    monkeypatch.setenv("KEY_BROKER_STAND_IN_VALUE", "throwaway-nonce")
+    monkeypatch.setenv("KEYSTEWARD_STAND_IN_VALUE", "throwaway-nonce")
     answers: List[Dict[str, Any]] = []
 
     def drive(server, *, heartbeat, **_ignored) -> None:

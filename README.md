@@ -1,12 +1,12 @@
 # keysteward
 
-[![CI](https://github.com/ildan-ai/keysteward/actions/workflows/ci.yml/badge.svg)](https://github.com/ildan-ai/keysteward/actions/workflows/ci.yml) [![PyPI version](https://img.shields.io/pypi/v/ildan-keysteward)](https://pypi.org/project/ildan-keysteward/) [![Python versions](https://img.shields.io/pypi/pyversions/ildan-keysteward)](https://pypi.org/project/ildan-keysteward/) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](./LICENSE)
+[![CI](https://github.com/ildan-ai/keysteward/actions/workflows/ci.yml/badge.svg)](https://github.com/ildan-ai/keysteward/actions/workflows/ci.yml) [![PyPI version](https://img.shields.io/pypi/v/keysteward)](https://pypi.org/project/keysteward/) [![Python versions](https://img.shields.io/pypi/pyversions/keysteward)](https://pypi.org/project/keysteward/) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](./LICENSE)
 
-Docs: [PyPI](https://pypi.org/project/ildan-keysteward/) | [Quickstart](./docs/quickstart.md) | [Threat model](./docs/threat-model.md) | [CHANGELOG](./CHANGELOG.md) | [Security](./SECURITY.md) | [Contributing](./CONTRIBUTING.md)
+Docs: [PyPI](https://pypi.org/project/keysteward/) | [Quickstart](./docs/quickstart.md) | [Threat model](./docs/threat-model.md) | [CHANGELOG](./CHANGELOG.md) | [Security](./SECURITY.md) | [Contributing](./CONTRIBUTING.md)
 
-keysteward is a small local daemon that holds named secrets in memory and serves them only to programs you listed. By default it makes the call for the program (proxy mode), so the program never holds the key, and for a service you put in `get_services` it hands the key to the program. It reads the secrets from your password manager once, after one approval, keeps them in process memory only, and stops itself at an hour cap. The first backend is 1Password.
+**A local credential broker.** keysteward is a small local daemon that holds named secrets in memory and serves them only to programs you listed. By default it makes the call for the program (proxy mode), so the program never holds the key, and for a service you put in `get_services` it hands the key to the program. It reads the secrets from your password manager once, after one approval, keeps them in process memory only, and stops itself at an hour cap. The first backend is 1Password.
 
-Status: 0.2.0. macOS and Linux serve; Windows does not serve in this release and is unchanged. Linux needs kernel 6.5 or later; an older kernel is refused with `why=kernel` and the version it runs. This release breaks a 0.1 config on purpose; [the CHANGELOG](CHANGELOG.md) lists what changed. The Linux layer was measured on a real Ubuntu 24.04 machine (`docs/linux-measurement-record.md`). It needs Yama `ptrace_scope` 2 and an `op` that is root-owned under root-owned folders, as 1Password's Ubuntu package installs it; a machine that does not match is refused with its reason. On Linux every listed program, a native executable included, is matched only when it was started through a small native launcher (a Python tool names it on its first line, a native program is run as `ks-launch /path/to/program`; see the quickstart); a pure wheel has no launcher and serves nobody on Linux.
+Status: 2.0.0. macOS and Linux serve; Windows does not serve in this release. Linux needs kernel 6.5 or later; an older kernel is refused with `why=kernel` and the version it runs. This release is the first under the project name `keysteward` and changes names, exit codes and one config rule on purpose; the section "Moving from ildan-keysteward" below and [the CHANGELOG](CHANGELOG.md) list what changed. The Linux layer was measured on a real Ubuntu 24.04 machine (`docs/linux-measurement-record.md`). It needs Yama `ptrace_scope` 2 and an `op` that is root-owned under root-owned folders, as 1Password's Ubuntu package installs it; a machine that does not match is refused with its reason. On Linux every listed program, a native executable included, is matched only when it was started through a small native launcher (a Python tool names it on its first line, a native program is run as `ks-launch /path/to/program`; see the quickstart); a pure wheel has no launcher and serves nobody on Linux.
 
 ## Why it exists
 
@@ -115,10 +115,37 @@ These are the closest public projects found, described as a snapshot from readin
 ## Install
 
 ```sh
-pip install ildan-keysteward
+pip install keysteward
 ```
 
-Python 3.11 or later. The distribution is `ildan-keysteward`; the command is `keysteward`. See [the quickstart](docs/quickstart.md) for a config and a first run.
+Python 3.11 or later. The distribution and the command are both `keysteward`. See [the quickstart](docs/quickstart.md) for a config and a first run.
+
+## Moving from ildan-keysteward
+
+The project on the Python package index is now `keysteward`. New versions of the tool are published only under that name. Install `keysteward` instead of `ildan-keysteward`:
+
+```sh
+pip install keysteward
+```
+
+The command (`keysteward`), the import package, the repository and the service names are unchanged.
+
+One environment holds one of the two projects, never both. They share files and console scripts. Installing `keysteward` over `ildan-keysteward` in the same environment is not supported. Create a new environment. `keysteward check` warns when it finds a leftover `ildan-keysteward` in its own environment.
+
+The five old command names work as aliases through the whole 2.x line. They end with the next major version: `key-broker-get`, `key-broker-start`, `key-broker-stop`, `key-broker-status`, `key-broker-request`. The text of every error line the client prints is unchanged, including the words "key broker" and the hint that names `key-broker-start`.
+
+The files and variables now carry the project name. The old config at `~/.config/key-broker/config.toml` and the `key-broker` folders are used only when the old config exists and the new one does not. Each of the old variables `KEY_BROKER_CONFIG`, `KEY_BROKER_SOCKET`, `KEY_BROKER_STATUS`, `KEY_BROKER_LOG` and `KEY_BROKER_STAND_IN_VALUE` is read when the new name is unset, whichever config is in use. Both end with the next major version. To move the config, stop the daemon and copy the config to the new path.
+
+Breaking changes that need action:
+
+- On macOS and Linux, `get` and `request` exit with a code from 10 to 15 on a failure, instead of 1. A caller that tests for exactly 1 must change. Windows serves nobody in this release and keeps its own codes.
+- A listed program may list hand-out services or proxy services, never both. `keysteward check` reports this before `start` does.
+- The verb must be the first argument.
+- The rehearsal variable is now `KEYSTEWARD_STAND_IN_VALUE`. The old name `KEY_BROKER_STAND_IN_VALUE` is read when the new one is unset, and ends with the next major version.
+
+The security advisory for 0.1.0 stays with the old project: [GHSA-5fw4-9ww2-p9rg](https://github.com/ildan-ai/keysteward/security/advisories/GHSA-5fw4-9ww2-p9rg). It affected 0.1.0 only. Version 0.2.0 fixed it.
+
+Every change appears in [the CHANGELOG](CHANGELOG.md).
 
 ## Commands
 
@@ -167,7 +194,7 @@ The bytes also depend on the setuptools release (`constraints-dev.txt` pins it, 
 
 ## Verify a release
 
-GitHub build provenance is attested for every file of this release (the four distribution files, the SBOM and the two launcher digest files) by a job in the release workflow, and PyPI serves a PEP 740 publish attestation for each of the four distribution files of 0.1.0; the release workflow asks for one for each file it publishes. Three checks, each with what it proves and what it does not:
+GitHub build provenance is attested for every file of this release (the four distribution files, the SBOM and the two launcher digest files) by a job in the release workflow, and the release workflow asks PyPI for a PEP 740 publish attestation for each distribution file it publishes. Three checks, each with what it proves and what it does not:
 
 ```sh
 gh attestation verify <file> --repo ildan-ai/keysteward
@@ -175,7 +202,7 @@ gh attestation verify <file> --repo ildan-ai/keysteward
 
 This proves the file was produced by a workflow run in the repository `ildan-ai/keysteward`. It does not prove that the workflow was free of a malicious change.
 
-The registry's integrity endpoint serves the publish attestation of a file: `https://pypi.org/integrity/ildan-keysteward/<version>/<file>/provenance`. The publisher it names should be the repository `ildan-ai/keysteward`, the workflow `release.yml` and the environment `pypi`.
+The registry's integrity endpoint serves the publish attestation of a file: `https://pypi.org/integrity/keysteward/<version>/<file>/provenance`. The publisher it names should be the repository `ildan-ai/keysteward`, the workflow `release.yml` and the environment `pypi`.
 
 `rebuild-check.yml` rebuilds the pure wheel, the source distribution and the Linux wheels from the tag on a fresh runner, downloads the files the registry serves and the files the GitHub release serves, and fails on any SHA-256 that differs, naming the file and the three digests. Independent here means independent of the release run: another workflow file, another run, another runner, nothing shared with the release job, compared against what the registry and the release serve. It is not independent of GitHub, of the repository's source, of the pinned build image or of the toolchain, so a compromise of any of those reproduces the same bytes. No third-party rebuild has been done. A rebuild by someone else, with the commands in the section above, is the stronger check, and this page will say when one exists. To compare a rebuilt file with a released file:
 
@@ -187,7 +214,7 @@ and read the digest next to the digest of the released file.
 
 ## Windows
 
-Windows is unchanged in 0.2.0: it serves nobody in this release. On Windows a process can read the memory of any other process running as the same user, so the daemon never hands a key to a client. A service under its own account holds the keys, checks each client by impersonating it, and makes the upstream call for the client: once it serves, a listed program will call `keysteward.client.request(service, method, path, headers, body)` and get the status, the headers and the body. `keysteward get` exits 15 and says so. In this release every client verb that talks to the service refuses on Windows (`keysteward.client.request` and the `start`, `stop`, `status` and `request` commands), before any pipe is opened, and `keysteward service install` refuses and says why, so no service is created and nothing on Windows serves a client. A later release will serve once the layer has been measured on a real machine; see [the measurements](docs/windows-measurements.md) and [the threat model](docs/threat-model.md).
+Windows serves nobody in this release. On Windows a process can read the memory of any other process running as the same user, so the daemon never hands a key to a client. A service under its own account holds the keys, checks each client by impersonating it, and makes the upstream call for the client: once it serves, a listed program will call `keysteward.client.request(service, method, path, headers, body)` and get the status, the headers and the body. `keysteward get` exits 15 and says so. In this release every client verb that talks to the service refuses on Windows (`keysteward.client.request` and the `start`, `stop`, `status` and `request` commands), before any pipe is opened, and `keysteward service install` refuses and says why, so no service is created and nothing on Windows serves a client. A later release will serve once the layer has been measured on a real machine; see [the measurements](docs/windows-measurements.md) and [the threat model](docs/threat-model.md).
 
 ## Safe by default
 

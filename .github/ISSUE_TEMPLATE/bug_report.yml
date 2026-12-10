@@ -13,7 +13,7 @@ body:
     id: version
     attributes:
       label: keysteward version
-      description: The output of `keysteward --help` does not print it; use `pip show ildan-keysteward`.
+      description: The output of `keysteward --help` does not print it; use `pip show keysteward`.
     validations:
       required: true
   - type: dropdown

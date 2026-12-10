@@ -66,12 +66,12 @@ def make_release(base: Path, **faults: object) -> Dict[str, Path]:
             (folder / "ks-launch").write_bytes(body)
         shipped = b"another build" if faults.get("swapped") else binary
         write_wheel(
-            dist / f"ildan_keysteward-0.1.0-py3-none-{TAGS[arch]}.whl",
+            dist / f"keysteward-0.1.0-py3-none-{TAGS[arch]}.whl",
             shipped,
             mode=0o644 if faults.get("mode") else 0o755,
             digest="0" * 64 if faults.get("digest") else None,
         )
-    with zipfile.ZipFile(dist / "ildan_keysteward-0.1.0-py3-none-any.whl", "w") as pure:
+    with zipfile.ZipFile(dist / "keysteward-0.1.0-py3-none-any.whl", "w") as pure:
         pure.writestr("keysteward/__init__.py", "")
         if faults.get("pure_native"):
             pure.writestr("keysteward/_native/ks-launch", b"x")
@@ -105,7 +105,7 @@ def test_a_wheel_missing_a_native_side_file_is_refused(tmp_path):
     places = make_release(tmp_path)
     arch = "x86_64"
     write_wheel(
-        places["dist"] / f"ildan_keysteward-0.1.0-py3-none-{TAGS[arch]}.whl",
+        places["dist"] / f"keysteward-0.1.0-py3-none-{TAGS[arch]}.whl",
         b"launcher for x86_64",
         extra=False,
     )
@@ -131,35 +131,33 @@ def test_the_sbom_names_each_launcher_with_its_sha256_from_the_wheel(tmp_path):
 
 def test_a_wheel_without_the_two_required_tags_is_refused(tmp_path):
     places = make_release(tmp_path)
-    right = places["dist"] / f"ildan_keysteward-0.1.0-py3-none-{TAGS['x86_64']}.whl"
-    right.rename(places["dist"] / "ildan_keysteward-0.1.0-py3-none-linux_x86_64.whl")
+    right = places["dist"] / f"keysteward-0.1.0-py3-none-{TAGS['x86_64']}.whl"
+    right.rename(places["dist"] / "keysteward-0.1.0-py3-none-linux_x86_64.whl")
     assert run_check(places) == 1
 
 
 def test_an_unexpected_extra_wheel_in_dist_is_refused(tmp_path):
     places = make_release(tmp_path)
-    write_wheel(places["dist"] / "ildan_keysteward-0.1.0-py3-none-win_amd64.whl", b"x")
+    write_wheel(places["dist"] / "keysteward-0.1.0-py3-none-win_amd64.whl", b"x")
     assert run_check(places) == 1
 
 
 def test_a_linux_wheel_of_another_project_or_version_is_refused(tmp_path):
     places = make_release(tmp_path)
-    right = places["dist"] / f"ildan_keysteward-0.1.0-py3-none-{TAGS['x86_64']}.whl"
+    right = places["dist"] / f"keysteward-0.1.0-py3-none-{TAGS['x86_64']}.whl"
     right.rename(places["dist"] / f"other_project-0.1.0-py3-none-{TAGS['x86_64']}.whl")
     assert run_check(places) == 1
     (tmp_path / "again").mkdir()
     places = make_release(tmp_path / "again")
-    right = places["dist"] / f"ildan_keysteward-0.1.0-py3-none-{TAGS['aarch64']}.whl"
-    right.rename(
-        places["dist"] / f"ildan_keysteward-9.9.9-py3-none-{TAGS['aarch64']}.whl"
-    )
+    right = places["dist"] / f"keysteward-0.1.0-py3-none-{TAGS['aarch64']}.whl"
+    right.rename(places["dist"] / f"keysteward-9.9.9-py3-none-{TAGS['aarch64']}.whl")
     assert run_check(places) == 1
 
 
 def test_an_extra_wheel_of_another_version_beside_the_good_ones_is_refused(tmp_path):
     places = make_release(tmp_path)
     write_wheel(
-        places["dist"] / f"ildan_keysteward-9.9.9-py3-none-{TAGS['x86_64']}.whl",
+        places["dist"] / f"keysteward-9.9.9-py3-none-{TAGS['x86_64']}.whl",
         b"launcher for x86_64",
     )
     assert run_check(places) == 1
@@ -167,10 +165,10 @@ def test_an_extra_wheel_of_another_version_beside_the_good_ones_is_refused(tmp_p
 
 def test_a_version_with_glob_characters_does_not_match_another_wheel(tmp_path):
     places = make_release(tmp_path)
-    pure = places["dist"] / "ildan_keysteward-0.1.0-py3-none-any.whl"
-    pure.rename(places["dist"] / "ildan_keysteward-0.1[0]-py3-none-any.whl")
+    pure = places["dist"] / "keysteward-0.1.0-py3-none-any.whl"
+    pure.rename(places["dist"] / "keysteward-0.1[0]-py3-none-any.whl")
     for arch in ("x86_64", "aarch64"):
-        (places["dist"] / f"ildan_keysteward-0.1.0-py3-none-{TAGS[arch]}.whl").rename(
-            places["dist"] / f"ildan_keysteward-0.10-py3-none-{TAGS[arch]}.whl"
+        (places["dist"] / f"keysteward-0.1.0-py3-none-{TAGS[arch]}.whl").rename(
+            places["dist"] / f"keysteward-0.10-py3-none-{TAGS[arch]}.whl"
         )
     assert run_check(places) == 1

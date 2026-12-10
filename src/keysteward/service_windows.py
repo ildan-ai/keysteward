@@ -20,7 +20,7 @@ from typing import Callable, List, Mapping, Optional, Sequence, Tuple
 from keysteward import config as cfg
 from keysteward.audit import beat_writer, make_elapsed
 from keysteward.backends.onepassword import read_keys
-from keysteward.backends.standin import load_stand_in
+from keysteward.backends.standin import load_stand_in, stand_in_value
 from keysteward.errors import BrokerError
 from keysteward.harden import harden_windows
 from keysteward.peer.windows import RefuseAll, WindowsPeerVerifier
@@ -49,7 +49,7 @@ ACCOUNT = f"NT SERVICE\\{WINDOWS_SERVICE}"
 ENTRY_FILE = "keysteward.exe"
 IMPERSONATION_PRIVILEGE = "SeImpersonatePrivilege"
 INSTALL_WAIT_SECONDS = 30
-STAND_IN_ENV = "KEY_BROKER_STAND_IN_VALUE"
+STAND_IN_ENV = "KEYSTEWARD_STAND_IN_VALUE"
 NOT_MEASURED = (
     "Windows serves nobody until the peer check and the proxy have been measured "
     "on a real Windows machine"
@@ -124,7 +124,7 @@ def make_loader(
     """Reads the keys once, after the approval; a stand-in rehearsal reads nothing real."""
 
     def load() -> None:
-        stand_in = environ.get(STAND_IN_ENV)
+        stand_in = stand_in_value(environ)
         # Set but empty is a mistake, not "unset": it must fail, never read the backend.
         if stand_in is not None:
             load_stand_in(table, config.services, stand_in)

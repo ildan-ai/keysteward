@@ -3,9 +3,9 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ildan-keysteward"
-version = "0.2.0"
-description = "keysteward: a local key broker that serves named secrets to sanctioned tools."
+name = "keysteward"
+version = "2.0.0"
+description = "A local credential broker for named secrets: it serves them only to sanctioned tools."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 authors = [{ name = "ILDAN" }]

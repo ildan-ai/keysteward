@@ -20,7 +20,7 @@ from typing import Any, Callable, Dict, List, Optional
 from keysteward import config as cfg
 from keysteward.audit import beat_writer, make_elapsed
 from keysteward.backends.onepassword import read_keys
-from keysteward.backends.standin import load_stand_in
+from keysteward.backends.standin import load_stand_in, stand_in_value
 from keysteward.errors import BrokerError
 from keysteward.harden import harden, refuse_weak_ptrace_scope
 from keysteward.peer import make_inspector, start_notes
@@ -165,7 +165,7 @@ def main(argv: List[str]) -> int:
         cfg.refuse_in_agent_session(dict(os.environ))
         config = cfg.load_config(cfg.config_path(args.config))
         cfg.refuse_in_agent_session(dict(os.environ), config.agent_env_markers)
-        if os.environ.get("KEY_BROKER_STAND_IN_VALUE") is None:
+        if stand_in_value(os.environ) is None:
             from keysteward import session
 
             session.verify_daemon(getattr(config, "agent_programs", ()))
@@ -210,7 +210,7 @@ def main(argv: List[str]) -> int:
         )
         # The lock first, so a second start never asks for a second fingerprint.
         server.acquire()
-        stand_in = os.environ.get("KEY_BROKER_STAND_IN_VALUE")
+        stand_in = stand_in_value(os.environ)
         # Set but empty is a mistake, not "unset": it must fail, never read the backend.
         if stand_in is not None:
             load_stand_in(table, config.services, stand_in)

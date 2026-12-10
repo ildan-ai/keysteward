@@ -46,7 +46,7 @@ def sanctioned_client(short_dir: Path, installed: Path) -> Path:
 
 
 def env_for(short_dir: Path, installed: Path) -> Dict[str, str]:
-    env = start_env(short_dir, KEY_BROKER_STAND_IN_VALUE=SENTINEL)
+    env = start_env(short_dir, KEYSTEWARD_STAND_IN_VALUE=SENTINEL)
     if sys.platform == "darwin":
         # The test interpreter may be a venv, which the broker takes only when listed.
         config = write_config(short_dir, interpreters=[sys.executable])

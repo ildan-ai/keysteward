@@ -114,7 +114,7 @@ sys.exit(keysteward.daemon.main([]))
 def test_start_refuses_when_the_inspector_cannot_be_built(short_dir):
     """A start whose peer check cannot be built refuses before any key is read."""
     src = str(Path(__file__).resolve().parents[1] / "src")
-    env: Dict[str, str] = start_env(short_dir, KEY_BROKER_STAND_IN_VALUE=SENTINEL)
+    env: Dict[str, str] = start_env(short_dir, KEYSTEWARD_STAND_IN_VALUE=SENTINEL)
     result = subprocess.run(
         [sys.executable, "-I", "-c", _child_code(src)],
         stdin=subprocess.DEVNULL,
@@ -160,7 +160,7 @@ sys.exit(keysteward.daemon.main([]))
 def test_the_daemon_exits_nonzero_with_one_line_when_the_service_port_dies(short_dir):
     """A receive loop that gave up must not leave a live daemon that answers nothing."""
     src = str(Path(__file__).resolve().parents[1] / "src")
-    env: Dict[str, str] = start_env(short_dir, KEY_BROKER_STAND_IN_VALUE=SENTINEL)
+    env: Dict[str, str] = start_env(short_dir, KEYSTEWARD_STAND_IN_VALUE=SENTINEL)
     result = subprocess.run(
         [sys.executable, "-I", "-c", _dead_port_child_code(src)],
         stdin=subprocess.DEVNULL,
@@ -201,7 +201,7 @@ def test_a_start_failure_without_an_errno_still_logs_its_service_name_and_codes(
     short_dir,
 ):
     src = str(Path(__file__).resolve().parents[1] / "src")
-    env: Dict[str, str] = start_env(short_dir, KEY_BROKER_STAND_IN_VALUE=SENTINEL)
+    env: Dict[str, str] = start_env(short_dir, KEYSTEWARD_STAND_IN_VALUE=SENTINEL)
     result = subprocess.run(
         [sys.executable, "-I", "-c", _name_and_codes_child_code(src)],
         stdin=subprocess.DEVNULL,

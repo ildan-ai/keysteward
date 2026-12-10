@@ -251,7 +251,7 @@ class Instance:
             "KEY_BROKER_LOG": str(self.log),
             "KEY_BROKER_STATUS": str(self.status),
             "KEY_BROKER_CONFIG": str(config),
-            "KEY_BROKER_STAND_IN_VALUE": SENTINEL,
+            "KEYSTEWARD_STAND_IN_VALUE": SENTINEL,
         }
 
     def daemon(self, mode: str) -> Script:

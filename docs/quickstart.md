@@ -1,17 +1,17 @@
 # Quickstart
 
-This walks through install, a config with generic names, a rehearsal run that reads nothing from your password manager, and a real run. The commands are the same on macOS and Linux. Windows does not serve in 0.2.0; see the README. On Linux the start needs kernel 6.5 or later (for `SO_PEERPIDFD`) and Yama `ptrace_scope` 2 (`sysctl kernel.yama.ptrace_scope`); an older kernel is refused with its reason, which names the version it found.
+A local credential broker holds your keys in memory and answers only the programs you list. This walks through install, a config with generic names, a rehearsal run that reads nothing from your password manager, and a real run. The commands are the same on macOS and Linux. Windows does not serve in this release; see the README. On Linux the start needs kernel 6.5 or later (for `SO_PEERPIDFD`) and Yama `ptrace_scope` 2 (`sysctl kernel.yama.ptrace_scope`); an older kernel is refused with its reason, which names the version it found.
 
 ## 1. Install
 
 ```sh
 python3 -m venv ~/.local/share/keysteward/venv
-~/.local/share/keysteward/venv/bin/pip install ildan-keysteward
+~/.local/share/keysteward/venv/bin/pip install keysteward
 ```
 
-Python 3.11 or later. The package has no runtime dependencies.
+Python 3.11 or later. The package has no runtime dependencies. If you have the old `ildan-keysteward` project, do not install this over it: create a new environment (see "Moving from ildan-keysteward" in the README).
 
-Put the command names where your tools expect them. The four stable names and the new one are console scripts in the environment's `bin` folder. Link the ones you need into a folder on your `PATH`, for example `~/.local/bin`. The folder and the links must not be writable by group or others, because a consumer that runs the client checks every ancestor.
+Put the command names where your tools expect them. The command `keysteward` and the five old command names (`key-broker-get`, `key-broker-start`, `key-broker-stop`, `key-broker-status`, `key-broker-request`, which stay as aliases through the 2.x line) are console scripts in the environment's `bin` folder. Link the ones you need into a folder on your `PATH`, for example `~/.local/bin`. The folder and the links must not be writable by group or others, because a consumer that runs the client checks every ancestor.
 
 ### On Linux: the launcher
 
@@ -132,7 +132,7 @@ Keep the services keysteward reads in one dedicated vault used for nothing else 
 Rehearsal mode reads nothing from the password manager. The value of the environment variable is combined with each service name to make a throwaway token.
 
 ```sh
-KEY_BROKER_STAND_IN_VALUE=rehearsal keysteward start
+KEYSTEWARD_STAND_IN_VALUE=rehearsal keysteward start
 keysteward status
 keysteward stop
 ```
@@ -156,15 +156,15 @@ echo -n '{"text":"hi"}' | keysteward request EXAMPLE_API_KEY POST /v1/messages \
   --header Content-Type:application/json
 ```
 
-The request client exits 0 when the daemon answered, whatever the upstream status, and 1 on a refusal. The console script `key-broker-request` runs the same code. `key-broker-request --mode EXAMPLE_API_KEY` prints `proxy` or `get` for the service, read from the config, and talks to no daemon.
+The request client exits 0 when the daemon answered, whatever the upstream status, and with a code from 10 to 15 on a failure (see [the contract](contract.md)). The old console script `key-broker-request` runs the same code. `key-broker-request --mode EXAMPLE_API_KEY` prints `proxy` or `get` for the service, read from the config, and talks to no daemon.
 
 A get service hands the key to the listed program. The get client writes the value to stdout with no newline and refuses to write to a terminal:
 
 ```sh
-key-broker-get EXAMPLE_TOOL_KEY | my-batcher --key-from-stdin
+keysteward get EXAMPLE_TOOL_KEY | my-batcher --key-from-stdin
 ```
 
-`keysteward get EXAMPLE_TOOL_KEY` does the same. `get` on a proxy service is refused as `proxy-only`: the daemon makes that call. `request` on a get service is refused with its reason, which names the service as a get service and says to ask with `get`.
+The old console script `key-broker-get EXAMPLE_TOOL_KEY` does the same. `get` on a proxy service is refused as `proxy-only`: the daemon makes that call. `request` on a get service is refused with its reason, which names the service as a get service and says to ask with `get`.
 
 A process that is not on the list gets `peer-refused`. A service the program is not listed for gets `peer-refused` too, and the broker's log line ends with `why=scope`. A name that is not configured gets `unknown-service`. After the cap, every request gets `expired`. A request past a read limit gets `rate-limited`; the log line for it ends with `limit=hour` or `limit=service-minute`, and the client prints `key broker refused the request (rate-limited)` with no start hint.
 
@@ -185,7 +185,7 @@ Stop signals only the process the pid file names, and only after checking that i
 | `KEYSTEWARD_STATUS` | `~/.local/state/keysteward/status` | The status file the daemon rewrites every 30 seconds. |
 | `KEYSTEWARD_LOG` | `~/Library/Logs/keysteward.log` on macOS, else `keysteward.log` under the state folder | The daemon log, rotated by size into numbered siblings. It never holds a value. |
 | `KEY_BROKER_CONFIG`, `KEY_BROKER_SOCKET`, `KEY_BROKER_STATUS`, `KEY_BROKER_LOG` | none | The old names of the four variables above. Each is read when its new name is unset; if both are set and differ, the new name is used and `status` and `check` say so. They end with the next major version. |
-| `KEY_BROKER_STAND_IN_VALUE` | unset | Rehearsal mode. Set but empty is an error. |
+| `KEYSTEWARD_STAND_IN_VALUE` | unset | Rehearsal mode. Set but empty is an error. The old name `KEY_BROKER_STAND_IN_VALUE` is read when the new name is unset, and ends with the next major version. If the new name is set but empty, `start` fails; it never falls back to the old name or to the password manager. |
 
 The `XDG_CONFIG_HOME` and `XDG_STATE_HOME` variables move the defaults.
 
@@ -221,4 +221,4 @@ The words `agent-ancestor` and `no-terminal` are not log rows: they are the refu
 
 On a Linux kernel older than 6.5, `start` fails before anything is read from the password manager with one line naming the kernel version it found: `Linux kernel <release> has no SO_PEERPIDFD; keysteward needs Linux 6.5 or later`. The daemon does not serve. Upgrade the kernel.
 
-The client prints one line to stderr and exits 1. A config file that exists but cannot be opened, read or parsed is also a refusal: the client does not guess another socket. The line names the reason.
+The client prints one line to stderr and exits with a code from 10 to 15 (see [the contract](contract.md)). A config file that exists but cannot be opened, read or parsed is also a refusal: the client does not guess another socket. The line names the reason.
