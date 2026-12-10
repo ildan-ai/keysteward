@@ -52,6 +52,16 @@ def common_cases() -> List[Tuple[str, Case]]:
     ]
 
 
+def posix_cases() -> List[Tuple[str, Case]]:
+    """No service can be installed on macOS or Linux, and the refusal is one line."""
+    line = "keysteward: service is available on Windows only"
+    return [
+        ("keysteward", (("service", "install"), 2, line, True)),
+        ("keysteward", (("service", "uninstall"), 2, line, True)),
+        ("keysteward", (("--opt", "status"), 2, "usage: keysteward", False)),
+    ]
+
+
 def windows_cases() -> List[Tuple[str, Case]]:
     """The shipped build does not serve on Windows; each of these must say so."""
     return [
@@ -133,7 +143,7 @@ def check(venv: Path, windows: bool) -> List[str]:
             failures.append(
                 f"{name} --help: no usage line on stdout, or text on stderr"
             )
-    cases = common_cases() + (windows_cases() if windows else [])
+    cases = common_cases() + (windows_cases() if windows else posix_cases())
     for name, (args, status, text, exact) in cases:
         program = scripts / f"{name}{suffix}"
         if not program.is_file():

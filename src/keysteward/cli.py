@@ -1062,6 +1062,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         from keysteward.client_request import main as request_main
 
         return request_main(rest, prog="keysteward request")
+    # No daemon runs without a person at kickoff on macOS and Linux, so there
+    # is no service to install there.
+    if verb == "service" and not windows:
+        _say("keysteward: service is available on Windows only", err=True)
+        return 2
     if windows:
         handled = cli_windows.run(verb, rest)
         if handled is not None:
@@ -1080,8 +1085,9 @@ def _stable(verb: str) -> None:
     if sys.argv[1:] in (["--help"], ["-h"]):
         _say(f"usage: key-broker-{verb}")
         sys.exit(0)
-    # The scripts these replace ignored any arguments, so these do too.
-    sys.exit(main([verb]))
+    # The alias runs the verb's entry with its own arguments, so it and the verb
+    # match on every path.
+    sys.exit(main([verb, *sys.argv[1:]]))
 
 
 def start_main() -> None:
