@@ -25,6 +25,7 @@ All notable changes are recorded here. The format follows Keep a Changelog and t
 - The flag `--error-format json` and the variable `KEYSTEWARD_ERROR_FORMAT`, which make the client print one JSON error line on stderr instead of the frozen text. The flag goes right after the verb, before every other argument.
 - The command `keysteward --contract-version`, which prints the client contract version.
 - The document `docs/contract.md`, which describes the client contract: its version, the pinned request protocol, the public Python surface, the exit codes, the frozen error lines and the JSON error format.
+- Two example adapters in `examples/`, `ks-http-adapter` (a loopback HTTP endpoint that forwards through `keysteward request`) and `ks-exec` (an `op run` style wrapper that hands a value to a command's environment), with their own tests as a separate CI job and the note `docs/adapters.md`. Neither is in the wheel or the sdist, neither is a console script, and neither claims protection. A packaging test asserts that no example ships.
 
 ## [0.2.0]
 

@@ -136,6 +136,8 @@ Five stable names run the same code with the same output and exit codes (only `-
 
 The `get` and `request` commands exit with a code from 10 to 15 on a failure, and every error line they print is frozen within one contract version. A caller can ask for one JSON line on stderr with `--error-format json`, and `keysteward --contract-version` prints the contract version. See [the contract](docs/contract.md) for the full table of codes and lines.
 
+Two small example adapters, an HTTP endpoint and an exec wrapper, live in `examples/` in the repository. They are not part of the package and claim no protection; see [the adapters note](docs/adapters.md).
+
 ## Linux launcher: what ships and how to check it
 
 The Linux wheels (x86_64 and aarch64) carry one small native file, `keysteward/_native/ks-launch`, built from `native/ks-launch.c` (under 220 lines, static, no library). The pure wheel and the source distribution carry none. `start` prints the launcher's path and SHA-256 before the approval; compare it with the `ks-launch-<arch>.sha256` file attached to the release.
