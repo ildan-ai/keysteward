@@ -36,8 +36,11 @@ MAX_REQUEST_BYTES = 512
 REFUSALS_PER_MINUTE = 30
 REFUSALS_PER_HOUR = 600
 REFUSAL_CODES = ("malformed", "unknown-service", "peer-refused", "proxy-only")
-# Open connections served at once; the next is dropped unread.
-MAX_CONCURRENT_HANDLERS = 16
+# Open connections served at once; the next is dropped unread. It is the highest
+# proxy connection total (16) plus 8 handlers that proxy requests alone can never
+# fill, so slot holders cannot starve a hand-out read. It reserves no handler for
+# any kind of connection: one that never takes a slot can still fill the spare 8.
+MAX_CONCURRENT_HANDLERS = 24
 # Every code an answer can carry.
 CODES = (
     "unknown-service",

@@ -62,6 +62,12 @@ The error lines are frozen: the text of every stderr line does not change within
 
 The usage text has a second line, `       key-broker-request --mode <SERVICE>`, and the usage text names `keysteward get` or `keysteward request` when it is called by the verb.
 
+## The refusal codes `limit` and `busy`
+
+A request past a proxy bound is answered `limit` (a bound of the request, of the rate or of one program) or `busy` (the broker's total of proxy connections is in use), and the client exits with code 11 and prints `key broker refused the request (limit)` or `key broker refused the request (busy)`. A refusal for the total of connections (`busy`) or for one program's number (`limit`) is made before the request body is read. The other `limit` refusals can come later, after the body was read or while the answer streams, and then the answer ends with the code as its result.
+
+The broker's audit line for such a request ends with `limit=<bound>`, which says which bound refused it: `broker-connections` (the total), `program-connections` (one program's number), `service-minute`, `hour`, `idle` (a vendor or a client stayed silent past the idle bound), `total-time` (the 15-minute total of one request) or `response-size`. The field holds one of these fixed words and never a value, header or body. It is in the audit line only; the client lines above do not change, and a reader of the audit line ignores a field it does not know.
+
 ## The verb and its position
 
 The verb is the first argument. A command line that puts an option before the verb is a usage error with exit code 2 and runs nothing. The only words allowed in that place are `--help`, `-h` and `--contract-version`, each by itself.

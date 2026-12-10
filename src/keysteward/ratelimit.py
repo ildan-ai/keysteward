@@ -20,12 +20,12 @@ SERVICE_MINUTE_KEY = "max_reads_per_service_per_minute"
 # The reads of one hand-out service in an hour. Default and ceiling are fixed
 # here and read from nowhere else, so no file, table or variable can lift them.
 HAND_OUT_PER_HOUR = 30
-HAND_OUT_CEILING = 60
+HAND_OUT_CEILING = 1200
 HAND_OUT_KEY = "hand_out_max_per_hour"
 
 
-def checked_limit(key: str, value: object, ceiling: int) -> int:
-    """The value if it is a whole number from 1 to the ceiling, else a refusal.
+def checked_limit(key: str, value: object, ceiling: int, floor: int = 1) -> int:
+    """The value if it is a whole number from the floor to the ceiling, else a refusal.
 
     The message names the key and the bound and never the value, which may be
     text someone else wrote. A bool is refused before the integer test because
@@ -34,9 +34,9 @@ def checked_limit(key: str, value: object, ceiling: int) -> int:
     if (
         isinstance(value, bool)
         or not isinstance(value, int)
-        or not 1 <= value <= ceiling
+        or not floor <= value <= ceiling
     ):
-        raise BrokerError(f"{key} must be a whole number from 1 to {ceiling}")
+        raise BrokerError(f"{key} must be a whole number from {floor} to {ceiling}")
     return value
 
 

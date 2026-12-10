@@ -533,4 +533,6 @@ class MachServer(Server):
 
     def _sink(self, conn: Any) -> px.Sink:
         assert self._proxy is not None
-        return MachSink(conn, int(self._proxy.limits.idle_seconds * 1000))
+        # The send of the answer to the client: a client that stops reading is
+        # cut at 120 seconds, or the idle bound if lower, never at the vendor's wait.
+        return MachSink(conn, int(self._proxy.limits.client_idle_seconds * 1000))

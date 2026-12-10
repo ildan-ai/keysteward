@@ -409,9 +409,15 @@ def test_start_prints_a_configured_ceiling_next_to_the_limits_line(
     config = proxy_toml(short_dir, f"{KEY} = 12")
     events = start_in_process(monkeypatch, short_dir, config)
     assert cli.start() == 0
-    assert ("out", "proxy connections: 12 at once (config, max 16)") in events
+    assert (
+        "out",
+        "proxy connections: 12 at once (config), 4 per program (default); max 16",
+    ) in events
     assert events.index(
-        ("out", "proxy connections: 12 at once (config, max 16)")
+        (
+            "out",
+            "proxy connections: 12 at once (config), 4 per program (default); max 16",
+        )
     ) < events.index(("launch",))
 
 
@@ -419,7 +425,10 @@ def test_start_prints_the_default_ceiling(short_dir, monkeypatch):
     config = proxy_toml(short_dir)
     events = start_in_process(monkeypatch, short_dir, config)
     assert cli.start() == 0
-    assert ("out", "proxy connections: 8 at once (default, max 16)") in events
+    assert (
+        "out",
+        "proxy connections: 8 at once (default), 4 per program (default); max 16",
+    ) in events
 
 
 def test_start_prints_no_proxy_line_without_proxies(short_dir, monkeypatch):
@@ -469,7 +478,11 @@ def test_the_status_file_carries_the_ceiling_and_no_value(monkeypatch, short_dir
     config = proxy_toml(short_dir, f"{KEY} = 12")
     code, _ = serve_in_process(monkeypatch, short_dir, config, [], after=look)
     assert code == 0
-    assert seen["file"]["proxy_connections"] == {"limit": 12, "source": "config"}
+    assert seen["file"]["proxy_connections"] == {
+        "limit": 12,
+        "source": "config",
+        "per_program": {"limit": 4, "source": "default"},
+    }
     assert SENTINEL not in json.dumps(seen["file"])
 
 

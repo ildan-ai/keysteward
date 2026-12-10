@@ -10,6 +10,7 @@ start or could not read the keys.
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import signal
 import sys
@@ -146,6 +147,14 @@ def status_budget(
         data["proxy_connections"] = {
             "limit": config.limits.connections,
             "source": config.proxy_connections_source,
+            "per_program": {
+                "limit": config.limits.per_tool_connections,
+                "source": config.proxy_per_program_source,
+            },
+        }
+        data["proxy_idle"] = {
+            "limit": math.ceil(config.limits.idle_seconds),
+            "source": config.proxy_idle_source,
         }
     return data
 
@@ -254,11 +263,18 @@ def main(argv: List[str]) -> int:
         f"source={hour_source},{minute_source} "
         f"proxy_connections={config.limits.connections}"
     )
-    # A line of its own, so the limits line keeps the fields it always had.
+    # Lines of their own, so the limits line keeps the fields it always had.
     _log(
         f"hand-out limit hand_out_per_hour={hand_out.limit} "
         f"source={config.hand_out_source}"
     )
+    if config.proxies:
+        _log(
+            "proxy limits "
+            f"per_program={config.limits.per_tool_connections} "
+            f"idle_seconds={math.ceil(config.limits.idle_seconds)} "
+            f"source={config.proxy_per_program_source},{config.proxy_idle_source}"
+        )
     _log(f"serving {', '.join(table.names())}")
     if config.proxies:
         _log(

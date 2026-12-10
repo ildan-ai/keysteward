@@ -48,6 +48,8 @@ CONFIG_KEYS = frozenset(
         "socket",
         "max_hours",
         "max_proxy_connections",
+        "max_proxy_connections_per_program",
+        "proxy_idle_seconds",
         "agent_env_markers",
         "interpreters",
         "user_sid",
@@ -76,12 +78,31 @@ WINDOWS_KEY_REFUSALS = {
 }
 # The Windows service returns no key, so these limit nothing there; its own
 # [limits] table bounds the proxy.
-READ_LIMIT_KEYS = (HOUR_KEY, SERVICE_MINUTE_KEY, HAND_OUT_KEY, "max_proxy_connections")
+READ_LIMIT_KEYS = (
+    HOUR_KEY,
+    SERVICE_MINUTE_KEY,
+    HAND_OUT_KEY,
+    "max_proxy_connections",
+    "max_proxy_connections_per_program",
+    "proxy_idle_seconds",
+)
 # The proxy connection ceiling an operator may raise the total concurrent proxy
-# connections to. The server's handler cap MAX_CONCURRENT_HANDLERS is 16, so a
-# higher ceiling could never be reached.
+# connections to. The server's handler cap is above it, so proxy connections
+# alone can never fill every handler.
 PROXY_CONNECTIONS_CEILING = 16
 PROXY_CONNECTIONS_KEY = "max_proxy_connections"
+# One program's share of the proxy connections: a whole number from 1 to the
+# same ceiling, and never above the effective total.
+PER_PROGRAM_KEY = "max_proxy_connections_per_program"
+# The silence bound on the way to and from the vendor. The default is the
+# constant the proxy has always used; one trusted-config key raises it, never
+# past the total time of one request.
+IDLE_KEY = "proxy_idle_seconds"
+IDLE_FLOOR = 30
+IDLE_CEILING = 900
+# The stalls a client causes (a body that stops arriving, an answer nobody
+# reads) stay at this bound, or at the idle key when that is lower.
+CLIENT_IDLE_SECONDS = 120.0
 # A sanctioned tool's name reaches the audit line, so it is matched with
 # fullmatch: Python's `$` would let a trailing newline through.
 SANCTIONED_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
@@ -121,7 +142,13 @@ class ProxyService:
 
 @dataclass(frozen=True)
 class ProxyLimits:
-    """The proxy's bounds. A config may lower each and never raise it."""
+    """The proxy's bounds. A `[limits]` table may lower each and never raise it.
+
+    `idle_seconds` is how long the vendor may stay silent. Only the top-level
+    `proxy_idle_seconds` key raises it, on macOS and Linux. The two stalls a
+    client causes use `client_idle_seconds`, so raising the vendor's wait never
+    lengthens them.
+    """
 
     request_bytes: int = 16 * 1024 * 1024
     response_bytes: int = 128 * 1024 * 1024
@@ -132,6 +159,11 @@ class ProxyLimits:
     per_tool_connections: int = 4
     per_service_per_minute: int = 60
     per_hour: int = 1200
+
+    @property
+    def client_idle_seconds(self) -> float:
+        """The bound on a stall the calling client causes: 120, or the idle bound if lower."""
+        return min(self.idle_seconds, CLIENT_IDLE_SECONDS)
 
 
 DEFAULT_LIMITS = ProxyLimits()
@@ -191,6 +223,9 @@ class Config:
     # Where the proxy connection ceiling came from: "config" when the file sets
     # `max_proxy_connections`.
     proxy_connections_source: str = "default"
+    # The same for the per-program number and the idle bound.
+    proxy_per_program_source: str = "default"
+    proxy_idle_source: str = "default"
     # The reads of one hand-out service in an hour, and where the number came from.
     hand_out_max_per_hour: int = HAND_OUT_PER_HOUR
     hand_out_source: str = "default"
@@ -688,7 +723,7 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
                 f"{name} is for macOS and Linux only; on Windows use [limits]"
             )
     services = _name_list(raw, "services", SERVICE_NAME, MAX_SERVICES)
-    connections_source = "default"
+    connections_source = per_program_source = idle_source = "default"
     if on_windows:
         proxies: Dict[str, ProxyService] = _proxies(raw, services)
         limits = _limits(raw)
@@ -711,6 +746,31 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
             )
             limits = replace(limits, connections=connections)
             connections_source = "config"
+        table = raw.get("limits", {})
+        if PER_PROGRAM_KEY in raw and "per_tool_connections" in table:
+            raise BrokerError(
+                f"{PER_PROGRAM_KEY} and [limits] per_tool_connections both set "
+                "the per-program limit; set one"
+            )
+        if IDLE_KEY in raw and "idle_seconds" in table:
+            raise BrokerError(
+                f"{IDLE_KEY} and [limits] idle_seconds both set the idle limit; set one"
+            )
+        if PER_PROGRAM_KEY in raw:
+            per_program = checked_limit(
+                PER_PROGRAM_KEY, raw[PER_PROGRAM_KEY], PROXY_CONNECTIONS_CEILING
+            )
+            if per_program > limits.connections:
+                raise BrokerError(
+                    f"{PER_PROGRAM_KEY} ({per_program}) is above "
+                    f"{PROXY_CONNECTIONS_KEY} ({limits.connections})"
+                )
+            limits = replace(limits, per_tool_connections=per_program)
+            per_program_source = "config"
+        if IDLE_KEY in raw:
+            idle = checked_limit(IDLE_KEY, raw[IDLE_KEY], IDLE_CEILING, IDLE_FLOOR)
+            limits = replace(limits, idle_seconds=float(idle))
+            idle_source = "config"
     sanctioned, scopes = _sanctioned_table(raw, services, win)
     _refuse_mixed_listing(scopes, gets, proxies)
     agent_programs = _agent_programs(raw) if not on_windows else ()
@@ -780,6 +840,8 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
             "config" if SERVICE_MINUTE_KEY in raw else "default",
         ),
         proxy_connections_source=connections_source,
+        proxy_per_program_source=per_program_source,
+        proxy_idle_source=idle_source,
         hand_out_max_per_hour=hand_out_per_hour,
         hand_out_source="config" if HAND_OUT_KEY in raw else "default",
         **windows,

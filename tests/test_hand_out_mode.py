@@ -42,7 +42,7 @@ from transport import socket_transport_only
 from winfakes import FakeUpstream, FakeUpstreamResponse
 
 HAND_KEY = "hand_out_max_per_hour"
-HAND_MESSAGE = "hand_out_max_per_hour must be a whole number from 1 to 60"
+HAND_MESSAGE = "hand_out_max_per_hour must be a whole number from 1 to 1200"
 REPO = Path(__file__).resolve().parent.parent
 LISTING = (
     "{program} lists {hand} (hand-out) and {proxy} (proxy); a program that holds "
@@ -274,9 +274,9 @@ def test_start_and_check_both_accept_programs_of_one_kind(run_verb, homes, monke
 # -------- the hourly bound for hand-out services: the key --------
 
 
-def test_the_constants_are_30_and_60_in_code():
+def test_the_constants_are_30_and_1200_in_code():
     assert kratelimit.HAND_OUT_PER_HOUR == 30
-    assert kratelimit.HAND_OUT_CEILING == 60
+    assert kratelimit.HAND_OUT_CEILING == 1200
     assert kratelimit.HAND_OUT_KEY == HAND_KEY
 
 
@@ -286,8 +286,8 @@ def test_a_config_without_the_key_gets_the_default(short_dir):
     assert config.hand_out_source == "default"
 
 
-@pytest.mark.parametrize("value", [1, 30, 60])
-def test_the_key_accepts_one_to_sixty(short_dir, value):
+@pytest.mark.parametrize("value", [1, 30, 60, 1200])
+def test_the_key_accepts_one_to_twelve_hundred(short_dir, value):
     path = mixed_config(short_dir, {"hands": ["H1"]}, **{HAND_KEY: value})
     config = cfg.load_config(str(path))
     assert config.hand_out_max_per_hour == value
@@ -296,7 +296,7 @@ def test_the_key_accepts_one_to_sixty(short_dir, value):
 
 @pytest.mark.parametrize(
     "literal",
-    ["0", "61", "-1", "1000", '"30"', "30.0", "60.5", "true", "false", "[30]"],
+    ["0", "1201", "-1", "2000", '"30"', "30.0", "60.5", "true", "false", "[30]"],
 )
 def test_the_key_refuses_a_bad_value_and_never_clamps(short_dir, literal):
     path = mixed_config(short_dir, {"hands": ["H1"]})
@@ -320,7 +320,7 @@ def test_the_key_is_refused_on_windows_with_the_limits_reason(tmp_path, monkeypa
     )
 
 
-@pytest.mark.parametrize("value", [0, 61, "30", 30.0, True, None, float("nan")])
+@pytest.mark.parametrize("value", [0, 1201, "30", 30.0, True, None, float("nan")])
 def test_the_factory_refuses_what_the_config_refuses(value):
     with pytest.raises(BrokerError) as info:
         kratelimit.hand_out_limiter(value)
@@ -341,18 +341,18 @@ def test_no_variable_or_table_raises_the_ceiling(short_dir, monkeypatch):
     path.write_text(path.read_text() + "[limits]\nhand_out_hour = 100\n")
     with pytest.raises(BrokerError):
         cfg.load_config(str(path))
-    assert kratelimit.HAND_OUT_CEILING == 60
+    assert kratelimit.HAND_OUT_CEILING == 1200
 
 
 def test_the_constants_are_literals_in_code():
     text = (SRC / "ratelimit.py").read_text()
-    assert re.search(r"^HAND_OUT_CEILING = 60$", text, re.M)
+    assert re.search(r"^HAND_OUT_CEILING = 1200$", text, re.M)
     assert re.search(r"^HAND_OUT_PER_HOUR = 30$", text, re.M)
 
 
 def test_a_server_refuses_a_limiter_built_past_the_ceiling(short_dir):
     class Past:
-        limit = 61
+        limit = 1201
 
     class Lying:
         """Reports a good limit and admits everything."""
@@ -737,14 +737,14 @@ def test_the_start_summary_prints_the_effective_bound(run_verb, homes):
     plant_mixed(homes, {"hands": ["H1"]})
     code, out, err = run_verb(["check"])
     assert code == 0
-    assert "hand-out limit: 30 reads an hour per service (default, ceiling 60)" in out
+    assert "hand-out limit: 30 reads an hour per service (default, ceiling 1200)" in out
 
 
 def test_the_start_summary_shows_a_configured_bound(run_verb, homes):
     plant_mixed_with(homes, {"hands": ["H1"]}, **{HAND_KEY: 12})
     code, out, err = run_verb(["check"])
     assert code == 0
-    assert "hand-out limit: 12 reads an hour per service (config, ceiling 60)" in out
+    assert "hand-out limit: 12 reads an hour per service (config, ceiling 1200)" in out
 
 
 def plant_mixed_with(homes_value, programs, **top):
@@ -788,7 +788,7 @@ def test_status_lists_hand_out_services_first_then_proxy_services(
     assert lines[1].startswith("budget: ")
     assert lines[2:] == [
         "hand-out services: H1, H2",
-        "hand-out budget: 30 reads an hour per service (default, ceiling 60); "
+        "hand-out budget: 30 reads an hour per service (default, ceiling 1200); "
         "used: H1 2 (as of the last beat)",
         "proxy services: P1",
         "proxy connections: 8 at once (default, max 16)",
@@ -817,7 +817,7 @@ def test_status_without_the_new_fields_prints_what_it_printed_before(
         {"modes": {"hand_out": ["H1"], "proxy": ["H1"]}},
         {"modes": {"hand_out": ["NOT-SERVED"], "proxy": []}},
         {"modes": {"hand_out": "H1", "proxy": []}},
-        {**GOOD_GROUPS, "hand_out": {"limit": 61, "source": "default", "used": {}}},
+        {**GOOD_GROUPS, "hand_out": {"limit": 1201, "source": "default", "used": {}}},
         {**GOOD_GROUPS, "hand_out": {"limit": 30, "source": "x", "used": {}}},
         {
             **GOOD_GROUPS,
@@ -928,7 +928,7 @@ def test_the_readme_states_the_listing_rule_and_the_bound():
     body = squash((REPO / "README.md").read_text())
     assert "a program that holds a proxy service cannot also be handed a key" in body
     assert "hand_out_max_per_hour" in body
-    assert "30" in body and "60" in body
+    assert "30" in body and "1,200" in body
 
 
 def test_the_changelog_states_the_breaking_listing_rule():
