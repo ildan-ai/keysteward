@@ -275,9 +275,9 @@ def test_chunks_that_add_up_past_the_response_limit_are_refused(monkeypatch):
 # --------------------------- get is refused (W17) ----------------------------
 
 
-def test_get_on_windows_exits_1_with_one_line_naming_the_proxy(capsys):
+def test_get_on_windows_exits_15_with_one_line_naming_the_proxy(capsys):
     win = FakeWin32()
-    assert cli.main(["get", "alpha"]) == 1
+    assert cli.main(["get", "alpha"]) == 15
     out, err = capsys.readouterr()
     assert out == ""
     assert err.strip() == client.PROXY_ONLY
@@ -301,7 +301,7 @@ def test_a_running_service_with_no_key_is_not_reported_as_not_running():
 
 
 def test_the_stable_get_name_refuses_the_same_way(capsys):
-    assert client.main(["alpha"], prog="key-broker-get") == 1
+    assert client.main(["alpha"], prog="key-broker-get") == 15
     assert capsys.readouterr().err.strip() == client.PROXY_ONLY
 
 
@@ -313,11 +313,11 @@ def test_get_with_the_wrong_arguments_is_still_a_usage_error(capsys):
     sys.platform != "darwin",
     reason="the macOS client path is the Mach service; see tests/test_mach_client.py",
 )
-def test_get_on_the_other_systems_is_unchanged(monkeypatch, capsys):
+def test_get_on_the_other_systems_exits_ten_with_no_broker(monkeypatch, capsys):
     monkeypatch.setattr(cfg, "PLATFORM", "darwin")
     monkeypatch.setenv("KEY_BROKER_SOCKET", "/nonexistent/sock")
     monkeypatch.setattr("sys.stdout.isatty", lambda: False, raising=False)
-    assert client.main(["alpha"]) == 1
+    assert client.main(["alpha"]) == 10
     assert client.START_HINT in capsys.readouterr().err
 
 

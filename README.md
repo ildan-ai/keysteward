@@ -116,9 +116,13 @@ Python 3.11 or later. The distribution is `ildan-keysteward`; the command is `ke
 | `keysteward stop` | Stop the daemon the pid file names, after checking it is the same process. |
 | `keysteward status` | Report whether the daemon is alive and inside its cap. Safe to run anywhere; it never prints a key. |
 | `keysteward get NAME` | Print one secret to a pipe, for a listed program. |
-| `keysteward request` | Ask the daemon to make the call for a proxy service: `keysteward request SERVICE METHOD PATH [--header NAME:VALUE]...`, with the body on standard input; it prints the answer header line, then the body, and exits 0 when the daemon answered, whatever the upstream status, or 1 on a refusal. |
+| `keysteward request` | Ask the daemon to make the call for a proxy service: `keysteward request SERVICE METHOD PATH [--header NAME:VALUE]...`, with the body on standard input; it prints the answer header line, then the body, and exits 0 when the daemon answered, whatever the upstream status, and exits with a code from 10 to 15 on a failure; see [the contract](docs/contract.md). |
 
 Five stable names run the same code with the same output and exit codes (only `--help` differs: it prints one usage line), so existing installs keep working: `key-broker-start`, `key-broker-stop`, `key-broker-status`, `key-broker-get` and `key-broker-request`. `key-broker-request --mode SERVICE` prints `proxy` or `get` for that service, read from the config alone, and talks to no daemon. The interface names (`broker.sock`, the `key-broker` folders, the `KEY_BROKER_*` variables) predate the project name and stay as they are for the 0.1 line.
+
+## Exit codes and the contract
+
+The `get` and `request` commands exit with a code from 10 to 15 on a failure, and every error line they print is frozen within one contract version. A caller can ask for one JSON line on stderr with `--error-format json`, and `keysteward --contract-version` prints the contract version. See [the contract](docs/contract.md) for the full table of codes and lines.
 
 ## Linux launcher: what ships and how to check it
 
@@ -169,7 +173,7 @@ and read the digest next to the digest of the released file.
 
 ## Windows
 
-Windows is unchanged in 0.2.0: it serves nobody in this release. On Windows a process can read the memory of any other process running as the same user, so the daemon never hands a key to a client. A service under its own account holds the keys, checks each client by impersonating it, and makes the upstream call for the client: once it serves, a listed program will call `keysteward.client.request(service, method, path, headers, body)` and get the status, the headers and the body. `keysteward get` exits 1 and says so. In this release every client verb that talks to the service refuses on Windows (`keysteward.client.request` and the `start`, `stop`, `status` and `request` commands), before any pipe is opened, and `keysteward service install` refuses and says why, so no service is created and nothing on Windows serves a client. A later release will serve once the layer has been measured on a real machine; see [the measurements](docs/windows-measurements.md) and [the threat model](docs/threat-model.md).
+Windows is unchanged in 0.2.0: it serves nobody in this release. On Windows a process can read the memory of any other process running as the same user, so the daemon never hands a key to a client. A service under its own account holds the keys, checks each client by impersonating it, and makes the upstream call for the client: once it serves, a listed program will call `keysteward.client.request(service, method, path, headers, body)` and get the status, the headers and the body. `keysteward get` exits 15 and says so. In this release every client verb that talks to the service refuses on Windows (`keysteward.client.request` and the `start`, `stop`, `status` and `request` commands), before any pipe is opened, and `keysteward service install` refuses and says why, so no service is created and nothing on Windows serves a client. A later release will serve once the layer has been measured on a real machine; see [the measurements](docs/windows-measurements.md) and [the threat model](docs/threat-model.md).
 
 ## Safe by default
 

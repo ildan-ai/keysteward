@@ -128,7 +128,7 @@ def test_a_listed_program_asking_for_itself_is_served(world: Any) -> None:
 def test_an_unlisted_process_asking_for_itself_is_refused(world: Any) -> None:
     rig, _asker, _printer = world
     done = run(permissive_client_argv("ALPHA_API_KEY"), rig)
-    assert done.returncode == 1
+    assert done.returncode == 11
     assert done.stderr == GOLDEN["client_lines"]["peer-refused"] + "\n"
     lines = audit_lines(rig)
     assert len(lines) == 1
@@ -200,5 +200,5 @@ def test_the_sentinel_appears_nowhere_after_the_refusals(
     # The listed program's own stdout is ok, never the value.
     assert served.stdout == "ok\n"
     assert served.returncode == 0
-    assert refused.returncode == 1
+    assert refused.returncode == 11
     assert refused.stderr == GOLDEN["client_lines"]["peer-refused"] + "\n"

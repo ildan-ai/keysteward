@@ -79,7 +79,7 @@ def test_the_installed_wheel_starts_serves_a_listed_program_and_stops(
             assert rest.startswith(f"{SENTINEL}-ALPHA_API_KEY")
         else:
             # An operating system whose peer check is not measured serves nobody.
-            assert code == "1"
+            assert code == "11"
             assert "peer-refused" in rest
         # Anything that is not the listed program is refused on every platform.
         direct = subprocess.run(
@@ -89,7 +89,7 @@ def test_the_installed_wheel_starts_serves_a_listed_program_and_stops(
             env=env,
             timeout=60,
         )
-        assert direct.returncode == 1
+        assert direct.returncode == 11
         assert "peer-refused" in direct.stderr
         assert SENTINEL not in direct.stderr
     finally:

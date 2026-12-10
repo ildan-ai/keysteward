@@ -4,9 +4,17 @@ All notable changes are recorded here. The format follows Keep a Changelog and t
 
 ## [Unreleased]
 
+### Changed
+
+- `get` and `request` now exit with 10 (broker not running), 11 (refused), 12 (no usable key), 13 (unreadable answer), 14 (answer ended early) or 15 (not available on this platform) instead of 1. A caller that tests for exactly 1 must change; a caller that tests for non-zero does not. The stderr text is unchanged.
+
 ### Added
 
-- The optional top-level config key `max_proxy_connections` (macOS and Linux) raises the total concurrent proxy connections from the default 8 to at most 16. It is read from the config file alone, is refused on Windows and together with `[limits] connections`, and a connection past the total is refused with `busy` before its body is read and audited as `busy`. The `request` command exits 11 when the broker refuses a request with any code except `not-loaded` and `expired`, which stay at 1. `keysteward status` prints the effective proxy connection total and whether it came from the config or the default, and the daemon log line `limits` names the total.
+- The optional top-level config key `max_proxy_connections` (macOS and Linux) raises the total concurrent proxy connections from the default 8 to at most 16. It is read from the config file alone, is refused on Windows and together with `[limits] connections`, and a connection past the total is refused with `busy` before its body is read and audited as `busy`. The `request` command exits 11 when the broker refuses a request with any code except `not-loaded` and `expired`, which now exit 12. `keysteward status` prints the effective proxy connection total and whether it came from the config or the default, and the daemon log line `limits` names the total.
+- The typed `ClientError` family in `keysteward.errors`, each error carrying its refusal code or `None`, its message, its exit code and its kind.
+- The flag `--error-format json` and the variable `KEYSTEWARD_ERROR_FORMAT`, which make the client print one JSON error line on stderr instead of the frozen text. The flag goes right after the verb, before every other argument.
+- The command `keysteward --contract-version`, which prints the client contract version.
+- The document `docs/contract.md`, which describes the client contract: its version, the pinned request protocol, the public Python surface, the exit codes, the frozen error lines and the JSON error format.
 
 ## [0.2.0]
 

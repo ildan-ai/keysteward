@@ -153,7 +153,12 @@ def test_each_client_line_over_the_service_is_pinned(instance, code):
         result = run_client("ALPHA_API_KEY", instance, {})
     finally:
         fake.stop()
-    assert result.returncode == GOLDEN["client_exit_codes"]["refused"]
+    assert (
+        result.returncode
+        == GOLDEN["client_exit_codes"][
+            "no-key" if code in ("not-loaded", "expired") else "refused"
+        ]
+    )
     assert result.stderr.decode() == GOLDEN["client_lines"][code] + "\n"
 
 
@@ -187,7 +192,7 @@ def test_with_no_service_the_client_names_the_session(instance):
     result = run_client("ALPHA_API_KEY", instance, {})
     stderr = result.stderr.decode()
     lines = stderr.split("\n")
-    assert result.returncode == 1
+    assert result.returncode == GOLDEN["client_exit_codes"]["no-broker"]
     assert result.stdout == b""
     assert lines[0] == GOLDEN["client_lines"]["no-broker"]
     assert lines[1].startswith("session: ")

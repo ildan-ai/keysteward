@@ -18,7 +18,7 @@ import subprocess
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 from keysteward import client, client_request, mach
-from keysteward.errors import BrokerError
+from keysteward.errors import BrokerError, ClientError, NotRunning, Unreadable
 from keysteward.proxy import END_OF_BODY
 
 UNREADABLE = "key broker sent an unreadable answer"
@@ -178,7 +178,7 @@ def _kernel() -> mach.Mach:
     try:
         return mach.Mach()
     except BrokerError as exc:
-        raise RuntimeError(str(exc)) from None
+        raise ClientError(str(exc)) from None
 
 
 def _look_up(kernel: mach.Mach) -> int:
@@ -190,7 +190,7 @@ def _look_up(kernel: mach.Mach) -> int:
     """
     kr, right = kernel.look_up(mach.service_name(client.socket_path()))
     if kr or not right:
-        raise RuntimeError(f"{client.START_HINT}\nsession: {session_name()}")
+        raise NotRunning(f"{client.START_HINT}\nsession: {session_name()}")
     return right
 
 
@@ -221,7 +221,7 @@ def _exchange(
     )
     if kr:
         kernel.destroy_port(reply_port)
-        raise RuntimeError(client.START_HINT)
+        raise NotRunning(client.START_HINT)
     return reply_port
 
 
@@ -231,11 +231,11 @@ def _receive_answer(
     """The MSG_ANSWER received on the reply port, or the unreadable error."""
     got = kernel.receive(reply_port, max(1, int(seconds * 1000)))
     if not isinstance(got, mach.Received):
-        raise RuntimeError(UNREADABLE)
+        raise Unreadable(UNREADABLE)
     try:
         # The kernel's send-once note and any other id are not an answer.
         if got.msg_id != mach.MSG_ANSWER:
-            raise RuntimeError(UNREADABLE)
+            raise Unreadable(UNREADABLE)
     except BaseException:
         got.destroy()
         raise
@@ -250,12 +250,10 @@ def _checked_answer(
     try:
         token = answer.token
         if token is None:
-            raise RuntimeError(UNREADABLE)
+            raise Unreadable(UNREADABLE)
         reason = (check or default_check())(token)
         if reason:
-            raise RuntimeError(
-                f"the answer did not come from the key broker ({reason})"
-            )
+            raise ClientError(f"the answer did not come from the key broker ({reason})")
     except BaseException:
         answer.destroy()
         raise
@@ -270,14 +268,8 @@ def _parse_get_answer(data: bytes) -> str:
             return str(reply["value"])
         code = reply.get("code")
     except (ValueError, AttributeError):
-        raise RuntimeError(UNREADABLE) from None
-    if code not in client.CODES:
-        raise RuntimeError(UNREADABLE)
-    if code in client.RESTART_CODES:
-        raise RuntimeError(
-            f"key broker holds no usable key ({code}); {client.START_HINT}"
-        )
-    raise RuntimeError(f"key broker refused the request ({code})")
+        raise Unreadable(client.UNREADABLE) from None
+    raise client._error_for_code(code)
 
 
 def fetch(
@@ -303,7 +295,7 @@ def fetch(
         try:
             body = answer.body()
             if body is None:
-                raise RuntimeError(UNREADABLE)
+                raise Unreadable(UNREADABLE)
             return _parse_get_answer(body)
         finally:
             answer.destroy()
@@ -338,7 +330,7 @@ def open_request(
         answer = _checked_answer(kernel, hello_reply, check)
         try:
             if answer.body() != HELLO_ANSWER:
-                raise RuntimeError(UNREADABLE)
+                raise Unreadable(UNREADABLE)
             token = answer.token
         finally:
             answer.destroy()

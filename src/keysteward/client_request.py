@@ -14,6 +14,16 @@ from typing import Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from keysteward import client, config
 from keysteward.config import DEFAULT_LIMITS
+from keysteward.errors import (
+    AnswerEnded,
+    ClientError,
+    NotRunning,
+    NoUsableKey,
+    Refused,
+    Unreadable,
+    say_failure,
+    split_error_format,
+)
 from keysteward.proxy import (
     HEADER_SECONDS,
     MAX_HEADER_LINE,
@@ -26,6 +36,11 @@ from keysteward.proxy import (
     read_answer_body,
 )
 
+# The old name of the typed client error, kept importable for existing callers.
+RequestError = ClientError
+
+__all__ = ["Answer", "request"]
+
 CONNECT_SECONDS = 8.0
 WRITE_SECONDS = 30.0
 # How long the broker may take to begin an answer: the upstream's total time and a margin.
@@ -36,17 +51,6 @@ MAX_BODY = DEFAULT_LIMITS.request_bytes
 MAX_REASON = 200
 
 UNREADABLE = "key broker sent an unreadable answer"
-
-
-class RequestError(RuntimeError):
-    """A refusal or a broken answer. The message is one line and never a value.
-
-    A refusal by the broker is an exit 11; every other failure stays at 1.
-    """
-
-    def __init__(self, message: str, exit_code: int = 1) -> None:
-        super().__init__(message)
-        self.exit_code = exit_code
 
 
 @dataclass
@@ -66,14 +70,14 @@ class SocketSource:
         return self._conn.recv(size)
 
 
-def _refusal(head: Dict[str, object]) -> RequestError:
-    """The one stderr line for an `ok: false` answer, never quoting a value."""
+def _refusal(head: Dict[str, object]) -> ClientError:
+    """The typed error for an `ok: false` answer, never quoting a value."""
     code = head.get("code")
     if not isinstance(code, str) or code not in WINDOWS_CODES:
-        return RequestError(UNREADABLE)
+        return Unreadable(UNREADABLE)
     if code in ("not-loaded", "expired"):
-        return RequestError(
-            f"key broker holds no usable key ({code}); {client.START_HINT}"
+        return NoUsableKey(
+            f"key broker holds no usable key ({code}); {client.START_HINT}", code
         )
     reason = head.get("reason")
     extra = (
@@ -83,7 +87,7 @@ def _refusal(head: Dict[str, object]) -> RequestError:
         and all(" " <= c <= "~" for c in reason)
         else ""
     )
-    return RequestError(f"key broker refused the request ({code}){extra}", 11)
+    return Refused(f"key broker refused the request ({code}){extra}", code)
 
 
 def send(
@@ -100,10 +104,10 @@ def send(
     """
     limit = MAX_BODY
     if len(body) > limit:
-        raise RequestError(f"the request body is over the limit of {limit} bytes")
+        raise ClientError(f"the request body is over the limit of {limit} bytes")
     sent_headers = dict(headers or {})
     if len({str(n).lower() for n in sent_headers}) != len(sent_headers):
-        raise RequestError("a header name is repeated")
+        raise ClientError("a header name is repeated")
     line = (
         json.dumps(
             {
@@ -123,8 +127,10 @@ def send(
 
         try:
             source = client_mach.open_request(line, body)
+        except ClientError:
+            raise
         except RuntimeError as exc:
-            raise RequestError(str(exc)) from None
+            raise ClientError(str(exc)) from None
         try:
             return _answer(source, source.close)
         except BaseException:
@@ -134,14 +140,14 @@ def send(
     try:
         socket_path = client.socket_path()
     except RuntimeError as exc:
-        raise RequestError(str(exc)) from None
+        raise ClientError(str(exc)) from None
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         conn.settimeout(CONNECT_SECONDS)
         conn.connect(socket_path)
     except OSError:
         conn.close()
-        raise RequestError(client.START_HINT) from None
+        raise NotRunning(client.START_HINT) from None
     try:
         conn.settimeout(WRITE_SECONDS)
         conn.sendall(line + body)
@@ -154,6 +160,10 @@ def send(
         raise
 
 
+# The contract name of `send`: the same function, under the stable API name.
+request = send
+
+
 def _answer(source: Source, close: Callable[[], None]) -> Answer:
     """The validated answer head; the chunks keep the source open until read."""
     stream = Stream(source)
@@ -163,7 +173,7 @@ def _answer(source: Source, close: Callable[[], None]) -> Answer:
         )
     except (Malformed, RecursionError, ValueError, OSError, TimeoutError):
         close()
-        raise RequestError(UNREADABLE) from None
+        raise Unreadable(UNREADABLE) from None
     if head.get("ok") is not True:
         error = _refusal(head)
         close()
@@ -176,7 +186,7 @@ def _answer(source: Source, close: Callable[[], None]) -> Answer:
         or not isinstance(answered, dict)
     ):
         close()
-        raise RequestError(UNREADABLE)
+        raise Unreadable(UNREADABLE)
     return Answer(head, _chunks(close, stream))
 
 
@@ -186,11 +196,13 @@ def _chunks(close: Callable[[], None], stream: Stream) -> Iterator[bytes]:
             stream, DEFAULT_LIMITS.response_bytes, CHUNK_SECONDS
         )
     except Malformed:
-        raise RequestError(UNREADABLE) from None
+        raise Unreadable(UNREADABLE) from None
     except Refusal as exc:
-        raise RequestError(f"key broker ended the answer ({exc.code})") from None
+        raise AnswerEnded(
+            f"key broker ended the answer ({exc.code})", exc.code
+        ) from None
     except (OSError, TimeoutError):
-        raise RequestError(UNREADABLE) from None
+        raise Unreadable(UNREADABLE) from None
     finally:
         close()
 
@@ -253,29 +265,40 @@ def _header_args(
 
 
 def main(argv: List[str], prog: str = "key-broker-request") -> int:
+    split = split_error_format(argv)
+    if split is None:
+        return _say(_usage(prog), 2)
+    argv, use_json = split
+
+    def fail(
+        kind: str, exit_code: int, message: str, code: Optional[str] = None
+    ) -> int:
+        say_failure(kind, exit_code, message, code, use_json=use_json)
+        return exit_code
+
     if config.PLATFORM == "win32":
-        return _say(client.REQUEST_REFUSED, 1)
+        return fail("unavailable", 15, client.REQUEST_REFUSED)
     usage = _usage(prog)
     if argv[:1] == ["--mode"]:
         if len(argv) != 2:
-            return _say(usage, 2)
+            return fail("usage", 2, usage)
         try:
             sys.stdout.buffer.write((mode(argv[1]) + "\n").encode())
             return 0
         except RuntimeError as exc:
-            return _say(str(exc), 1)
+            return fail("failed", 1, str(exc))
     try:
         parsed = _header_args(argv)
     except RequestError as exc:
-        return _say(str(exc), exc.exit_code)
+        return fail(exc.kind, exc.exit_code, exc.message, exc.code)
     if parsed is None:
-        return _say(usage, 2)
+        return fail("usage", 2, usage)
     service, method, path, headers = parsed
     body = b"" if sys.stdin.isatty() else sys.stdin.buffer.read(MAX_BODY + 1) or b""
     try:
         answer = send(service, method, path, headers, body)
     except RequestError as exc:
-        return _say(str(exc), exc.exit_code)
+        return fail(exc.kind, exc.exit_code, exc.message, exc.code)
     try:
         out = sys.stdout.buffer
         out.write((json.dumps(answer.head) + "\n").encode())
@@ -284,7 +307,7 @@ def main(argv: List[str], prog: str = "key-broker-request") -> int:
             out.write(chunk)
             out.flush()
     except RequestError as exc:
-        return _say(str(exc), exc.exit_code)
+        return fail(exc.kind, exc.exit_code, exc.message, exc.code)
     except BrokenPipeError:
         return 1
     return 0

@@ -55,8 +55,8 @@ def common_cases() -> List[Tuple[str, Case]]:
 def windows_cases() -> List[Tuple[str, Case]]:
     """The shipped build does not serve on Windows; each of these must say so."""
     return [
-        ("key-broker-get", (("ALPHA_API_KEY",), 1, PROXY_ONLY, True)),
-        ("keysteward", (("get", "ALPHA_API_KEY"), 1, PROXY_ONLY, True)),
+        ("key-broker-get", (("ALPHA_API_KEY",), 15, PROXY_ONLY, True)),
+        ("keysteward", (("get", "ALPHA_API_KEY"), 15, PROXY_ONLY, True)),
         (
             "keysteward",
             (

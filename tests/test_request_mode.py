@@ -140,7 +140,7 @@ def test_the_request_entries_refuse_on_windows(monkeypatch, capsys, tmp_path):
     from keysteward import client_request
 
     for argv in (["--mode", "X"], ["alpha", "GET", "/x"]):
-        assert client_request.main(argv) == 1
+        assert client_request.main(argv) == 15
         out, err = capsys.readouterr()
         assert out == "" and err == REQUEST_REFUSED + "\n"
 

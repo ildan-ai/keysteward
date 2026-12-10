@@ -138,14 +138,14 @@ def test_the_real_daemon_serves_a_proxy_service_to_a_sanctioned_program(short_di
         assert "GAMMA_API_KEY is a get service; ask with get" in text
         assert "proxy" in steps["mode-proxy"][1]
         code, text = steps["get-proxy"]
-        assert code == "1" and "proxy-only" in text
+        assert code == "11" and "proxy-only" in text
         code, text = steps["get-get"]
         assert code == "0" and f"{SENTINEL}-GAMMA_API_KEY" in text
     else:
         for label, expected in (
             ("request-proxy", "11"),
             ("request-get", "11"),
-            ("get-proxy", "1"),
+            ("get-proxy", "11"),
         ):
             code, text = steps[label]
             assert code == expected and "peer-refused" in text
