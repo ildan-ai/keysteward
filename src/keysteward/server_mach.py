@@ -42,7 +42,7 @@ from keysteward.mach import (
     service_name,
 )
 from keysteward.peer.base import PeerVerifier
-from keysteward.ratelimit import RateLimiter
+from keysteward.ratelimit import HourLimiter, RateLimiter
 from keysteward.server import (
     MAX_CONCURRENT_HANDLERS,
     MAX_REQUEST_BYTES,
@@ -206,6 +206,7 @@ class MachServer(Server):
         elapsed: Callable[[], float],
         max_seconds: float,
         limiter: Optional[RateLimiter] = None,
+        hand_out: Optional[HourLimiter] = None,
         proxy_factory: Optional[
             Callable[[Callable[[str], None]], px.ProxyHandler]
         ] = None,
@@ -222,6 +223,7 @@ class MachServer(Server):
             elapsed=elapsed,
             max_seconds=max_seconds,
             limiter=limiter,
+            hand_out=hand_out,
             proxy_factory=proxy_factory,
         )
         try:

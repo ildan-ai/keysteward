@@ -64,6 +64,9 @@ RAISED_LIMITS_LINE = (
     "limits: 7 reads an hour (config, ceiling 1200), "
     "3 reads a minute per service (config, ceiling 30)"
 )
+DEFAULT_HAND_OUT_LINE = (
+    "hand-out limit: 30 reads an hour per service (default, ceiling 60)"
+)
 FIRST = FIVE[0]
 
 
@@ -495,11 +498,12 @@ def test_the_status_line_after_a_served_run_shows_the_spent_budget(
     assert seen["file"]["limits"] == {"hour": 7, "service_minute": 3}
     assert seen["file"]["hour_used"] == 7
     assert seen["file"]["minute_used"] == {FIRST: 3, FIVE[1]: 3, FIVE[2]: 1}
-    assert without_launcher_line(seen["out"])[-1] == (
+    budget = [x for x in without_launcher_line(seen["out"]) if x.startswith("budget:")]
+    assert budget == [
         "budget: 7 of 7 reads used in the last hour, 0 left; per service last "
         f"minute: {FIRST} 3 of 3, {FIVE[1]} 3 of 3, {FIVE[2]} 1 of 3 "
         "(as of the last beat)"
-    )
+    ]
 
 
 # -------- 8. Windows --------
@@ -580,7 +584,7 @@ def test_a_refusal_by_the_hourly_bound_is_not_reported_as_the_minute_bound(rig):
 
 
 OK_LINE = re.compile(
-    r"^audit \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ service=\S+ pid=\d+ tool=\S+ result=ok$"
+    r"^audit \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ service=\S+ pid=\d+ mode=hand-out tool=\S+ result=ok$"
 )
 
 
@@ -705,6 +709,7 @@ def test_start_prints_the_default_limits_after_the_tools_and_before_the_launch(
         ),
         ("out", "these services are served by proxy: none"),
         ("out", DEFAULT_LIMITS_LINE),
+        ("out", DEFAULT_HAND_OUT_LINE),
         ("launch",),
     ]
     assert events.index(path_lines[0]) > events.index(("out", DEFAULT_LIMITS_LINE))

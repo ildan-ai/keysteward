@@ -48,10 +48,11 @@ def good_config(short_dir):
                 "get_services": ["GAMMA_API_KEY"],
                 "proxy": {"ALPHA_API_KEY": PROXY},
                 "sanctioned": {
-                    "my-llm-cli": {
-                        "path": str(tool),
-                        "services": ["ALPHA_API_KEY", "GAMMA_API_KEY"],
-                    }
+                    "my-llm-cli": {"path": str(tool), "services": ["ALPHA_API_KEY"]},
+                    "my-launcher": {
+                        "path": str(write_tool(short_dir, "my-launcher")),
+                        "services": ["GAMMA_API_KEY"],
+                    },
                 },
             }
         ),

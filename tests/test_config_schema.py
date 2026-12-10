@@ -103,13 +103,27 @@ def test_a_mixed_config_loads_with_its_modes_and_scopes(short_dir):
                 services=["ALPHA_API_KEY", "BRAVO_API_KEY"],
                 get_services=["ALPHA_API_KEY"],
                 proxy={"BRAVO_API_KEY": PROXY},
+                # A program lists proxy services or hand-out services, never both.
+                sanctioned={
+                    "my-llm-cli": {
+                        "path": str(write_tool(short_dir)),
+                        "services": ["BRAVO_API_KEY"],
+                    },
+                    "my-launcher": {
+                        "path": str(write_tool(short_dir, "my-launcher")),
+                        "services": ["ALPHA_API_KEY"],
+                    },
+                },
             )
         )
     )
     assert config.get_services == ("ALPHA_API_KEY",)
     assert set(config.proxies) == {"BRAVO_API_KEY"}
     assert config.proxies["BRAVO_API_KEY"].host == "api.example.com"
-    assert config.scopes == {"my-llm-cli": ("ALPHA_API_KEY", "BRAVO_API_KEY")}
+    assert config.scopes == {
+        "my-llm-cli": ("BRAVO_API_KEY",),
+        "my-launcher": ("ALPHA_API_KEY",),
+    }
 
 
 def test_get_services_keeps_the_order_of_services_not_of_get_services(short_dir):

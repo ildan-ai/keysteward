@@ -15,7 +15,7 @@ import signal
 import subprocess
 import sys
 import time
-from typing import TYPE_CHECKING, Dict, List, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from keysteward.peer.base import LIBC_MODULE_NAMES
 from keysteward.rotating_log import open_log_fd
@@ -435,6 +435,12 @@ def _print_summary(loaded: Config) -> None:
         f"{loaded.max_reads_per_service_per_minute} reads a minute per service "
         f"({minute_source}, ceiling {SERVICE_MINUTE_CEILING})"
     )
+    from keysteward.ratelimit import HAND_OUT_CEILING
+
+    _say(
+        f"hand-out limit: {loaded.hand_out_max_per_hour} reads an hour per service "
+        f"({loaded.hand_out_source}, ceiling {HAND_OUT_CEILING})"
+    )
     if loaded.proxies:
         from keysteward.config import PROXY_CONNECTIONS_CEILING
 
@@ -849,6 +855,7 @@ def _status_checks() -> int:
             raise ValueError("not a finite time")
         budget = _budget_line(data, services)
         proxy_line = _proxy_connections_line(data)
+        hand_out_lines, proxy_names = _class_lines(data, services)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         _say("stale: the status file is unreadable")
         _say(HINT)
@@ -868,6 +875,12 @@ def _status_checks() -> int:
         f"fresh: last beat {age}s ago, {left}s to the cap, serving {', '.join(services)}"
     )
     _say(budget)
+    # Hand-out services first, labelled, then proxy services, each with its own
+    # budget line. A broker that reports no modes prints neither group.
+    for line in hand_out_lines:
+        _say(line)
+    if proxy_names is not None:
+        _say(f"proxy services: {', '.join(proxy_names) if proxy_names else 'none'}")
     if proxy_line:
         _say(proxy_line)
     return 0
@@ -928,6 +941,64 @@ def _budget_line(data: Dict[str, object], services: List[str]) -> str:
     if busy:
         line += f"; per service last minute: {', '.join(busy)}"
     return line + " (as of the last beat)"
+
+
+def _class_lines(
+    data: Dict[str, object], services: List[str]
+) -> Tuple[List[str], Optional[List[str]]]:
+    """The hand-out group's lines and the proxy group's names, from the status file.
+
+    ([], None) when the broker reported neither field. One field without the
+    other, a name that is not served or is in both groups, a bound out of range, an
+    unknown source or a count past the bound is a file that cannot be trusted and
+    raises ValueError, like the budget fields.
+    """
+    from keysteward.ratelimit import HAND_OUT_CEILING
+
+    present = ["modes" in data, "hand_out" in data]
+    if not any(present):
+        return [], None
+    if not all(present):
+        raise ValueError("modes and hand_out go together")
+    modes, hand = data["modes"], data["hand_out"]
+    if not isinstance(modes, dict) or set(modes) != {"hand_out", "proxy"}:
+        raise ValueError("modes is not the two groups")
+    groups: Dict[str, List[str]] = {}
+    for key in ("hand_out", "proxy"):
+        names = _service_names(modes[key])
+        if len(set(names)) != len(names):
+            raise ValueError("a service is listed twice in a group")
+        if any(name not in services for name in names):
+            raise ValueError("a grouped service is not served")
+        groups[key] = names
+    if set(groups["hand_out"]) & set(groups["proxy"]):
+        raise ValueError("a service is in both groups")
+    if set(groups["hand_out"]) | set(groups["proxy"]) != set(services):
+        raise ValueError("a served service is in neither group")
+    if not isinstance(hand, dict) or set(hand) != {"limit", "source", "used"}:
+        raise ValueError("hand_out is not a limit, a source and the counts")
+    limit = _count(hand["limit"], 1, HAND_OUT_CEILING)
+    source = hand["source"]
+    if source not in ("default", "config"):
+        raise ValueError("hand_out has an unknown source")
+    used = hand["used"]
+    if not isinstance(used, dict):
+        raise ValueError("hand_out used is not a table")
+    for name, count in used.items():
+        if name not in groups["hand_out"]:
+            raise ValueError("a service in hand_out used is not a hand-out service")
+        _count(count, 0, limit)
+    spent = ", ".join(f"{name} {used[name]}" for name in sorted(used) if used[name])
+    return (
+        [
+            "hand-out services: "
+            + (", ".join(groups["hand_out"]) if groups["hand_out"] else "none"),
+            f"hand-out budget: {limit} reads an hour per service "
+            f"({source}, ceiling {HAND_OUT_CEILING}); used: {spent or 'none'} "
+            "(as of the last beat)",
+        ],
+        groups["proxy"],
+    )
 
 
 def _proxy_connections_line(data: Dict[str, object]) -> Optional[str]:
