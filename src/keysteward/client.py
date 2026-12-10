@@ -7,9 +7,9 @@ one line to stderr, never a value, and exits non-zero. It refuses to write when
 stdout is a terminal, so a key never lands on a scrolling screen. It holds no
 key logic: the broker decides who may read what, by the peer check.
 
-The socket is $KEY_BROKER_SOCKET, else the `socket` field of the broker config
-($KEY_BROKER_CONFIG or $XDG_CONFIG_HOME/key-broker/config.toml), else the
-default under $XDG_STATE_HOME/key-broker/run/broker.sock. A config file that
+The socket is $KEYSTEWARD_SOCKET (fallback name $KEY_BROKER_SOCKET), else the
+`socket` field of the broker config at the path the resolver names, else the
+default under the resolved family's state folder. A config file that
 exists but cannot be opened, read or parsed is a refusal, never a reason to
 try another socket. On macOS the request goes to a Mach service named after the
 same socket path; no socket is opened.
@@ -23,8 +23,8 @@ import socket
 import sys
 from typing import TYPE_CHECKING, List, Mapping, Optional
 
-from keysteward import config
-from keysteward.config import default_socket_path, read_config_file
+from keysteward import config, family
+from keysteward.config import read_config_file
 from keysteward.errors import (
     BrokerError,
     ClientError,
@@ -85,20 +85,15 @@ def _error_for_code(code: object) -> ClientError:
 
 def socket_path() -> str:
     on_windows = config.PLATFORM == "win32"
-    explicit = os.environ.get("KEY_BROKER_SOCKET")
-    if explicit:
+    chosen = family.variable("socket", os.environ)
+    if chosen is not None:
+        # The message names the variable that supplied the value.
         return (
-            config.pipe_name(explicit, "KEY_BROKER_SOCKET") if on_windows else explicit
+            config.pipe_name(chosen.value, chosen.name or "KEYSTEWARD_SOCKET")
+            if on_windows
+            else chosen.value
         )
-    config_file = os.environ.get("KEY_BROKER_CONFIG") or (
-        config.config_path(None)
-        if on_windows
-        else os.path.join(
-            os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
-            "key-broker",
-            "config.toml",
-        )
-    )
+    config_file = family.resolve(os.environ, config.PLATFORM).config.value
     try:
         configured = read_config_file(config_file).get("socket")
     except FileNotFoundError:
@@ -107,7 +102,7 @@ def socket_path() -> str:
         raise RuntimeError(f"key broker config unusable: {exc}") from None
     if isinstance(configured, str):
         return config.pipe_name(configured, "socket") if on_windows else configured
-    return default_socket_path()
+    return config.default_socket_path()
 
 
 def fetch(service: str) -> str:

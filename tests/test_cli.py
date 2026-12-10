@@ -30,7 +30,7 @@ if sys.platform != "win32":
 
 
 def pid_of(env: Dict[str, str]) -> int:
-    pidfile = Path(env["XDG_STATE_HOME"]) / "key-broker" / "pid"
+    pidfile = Path(env["XDG_STATE_HOME"]) / "keysteward" / "pid"
     return int(pidfile.read_text().splitlines()[0])
 
 
@@ -85,7 +85,7 @@ def test_start_refuses_for_a_marker_the_config_adds(short_dir):
     result = run_in_terminal(START_ARGV, capture_output=True, env=env, timeout=60)
     assert result.returncode == 1
     assert b"operator's act" in result.stderr
-    assert not (short_dir / "state" / "key-broker" / "pid").exists()
+    assert not (short_dir / "state" / "keysteward" / "pid").exists()
 
 
 def test_the_started_broker_is_its_own_session_so_a_closing_terminal_cannot_stop_it(
@@ -132,7 +132,7 @@ def test_stop_never_signals_a_process_whose_start_time_does_not_match(short_dir)
         ):
             time.sleep(0.1)
         command = cli._ps(other.pid, "command")
-        state = Path(env["XDG_STATE_HOME"]) / "key-broker"
+        state = Path(env["XDG_STATE_HOME"]) / "keysteward"
         state.mkdir(parents=True, exist_ok=True)
         (state / "pid").write_text(
             f"{other.pid}\nThu Jan  1 00:00:00 1970\n{command}\n"
@@ -151,7 +151,7 @@ def test_stop_never_signals_a_program_that_is_not_the_daemon(short_dir):
     env = start_env(short_dir)
     sleeper = subprocess.Popen(["sleep", "300"])
     try:
-        state = Path(env["XDG_STATE_HOME"]) / "key-broker"
+        state = Path(env["XDG_STATE_HOME"]) / "keysteward"
         state.mkdir(parents=True)
         started = cli._ps(sleeper.pid, "lstart")
         command = cli._ps(sleeper.pid, "command")

@@ -363,11 +363,15 @@ def run_sender(
 def record_broker(env: Mapping[str, str], pid: int) -> None:
     """Write the pid file the `start` command would write for `pid`, where the
     macOS client looks for it under `XDG_STATE_HOME`."""
-    from keysteward import cli
+    import os
+
+    from keysteward import cli, family
     from keysteward.peer import darwin
 
-    folder = Path(env["XDG_STATE_HOME"]) / "key-broker"
-    folder.mkdir(mode=0o700, exist_ok=True)
+    # The folder comes from the resolver, so it follows whichever family the
+    # client under test will read.
+    folder = Path(family.resolve({**os.environ, **env}).state)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     cli.write_pidfile(str(folder / "pid"), pid, exe=darwin.executable_path(pid))
 
 

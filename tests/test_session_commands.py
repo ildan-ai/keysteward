@@ -120,7 +120,9 @@ def stop_run(tmp_path, monkeypatch, capsys):
 
 
 def assert_no_state(base) -> None:
+    # Both families: a refusal must leave neither folder behind.
     assert not (base / "state" / "key-broker").exists()
+    assert not (base / "state" / "keysteward").exists()
 
 
 # -------- the commands refuse with the reason --------
@@ -255,6 +257,7 @@ def test_a_piped_stdin_says_no_terminal_and_starts_nothing(script, short_dir):
     why = result.stderr.rstrip().split(b"\n")[-1]
     assert why.endswith(b"(why=no-terminal)")
     assert not (short_dir / "state" / "key-broker").exists()
+    assert not (short_dir / "state" / "keysteward").exists()
 
 
 def test_start_in_a_terminal_gets_past_the_session_checks(short_dir):

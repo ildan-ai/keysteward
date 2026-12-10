@@ -11,6 +11,7 @@ import tomllib
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional, Tuple
 
+from keysteward import family
 from keysteward.errors import BrokerError
 from keysteward.ratelimit import (
     HOUR_CEILING,
@@ -23,7 +24,6 @@ from keysteward.ratelimit import (
 )
 from keysteward.trust import check_trusted_path, check_trusted_path_windows
 from keysteward.winapi import (
-    PIPE_NAME,
     PIPE_PREFIX,
     WINDOWS_SERVICE,
     Win32,
@@ -201,37 +201,20 @@ def install_dir() -> str:
 def config_path(argument: Optional[str]) -> str:
     if argument:
         return argument
-    from_env = os.environ.get("KEY_BROKER_CONFIG")
-    if from_env:
-        return from_env
-    if PLATFORM == "win32":
-        return ntpath.join(install_dir(), "config.toml")
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "key-broker", "config.toml")
+    return family.resolve(os.environ, PLATFORM).config.value
 
 
 def state_dir() -> str:
-    if PLATFORM == "win32":
-        # Apart from the config folder: the service writes here and so cannot be
-        # allowed into the folder that holds what it trusts.
-        return ntpath.join(install_dir(), "state")
-    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
-    return os.path.join(base, "key-broker")
+    return family.resolve(os.environ, PLATFORM).state
 
 
 def status_path() -> str:
-    default = (ntpath if PLATFORM == "win32" else os.path).join(state_dir(), "status")
-    return os.environ.get("KEY_BROKER_STATUS") or default
+    return family.resolve(os.environ, PLATFORM).status.value
 
 
 def log_path() -> str:
     """The daemon log on macOS and Linux: `start` opens it and the daemon rotates it."""
-    default = (
-        os.path.expanduser("~/Library/Logs/key-broker.log")
-        if sys.platform == "darwin"
-        else os.path.join(state_dir(), "key-broker.log")
-    )
-    return os.environ.get("KEY_BROKER_LOG") or default
+    return family.resolve(os.environ, PLATFORM).log.value
 
 
 def audit_path() -> str:
@@ -240,21 +223,23 @@ def audit_path() -> str:
 
 
 def default_socket_path() -> str:
-    if PLATFORM == "win32":
-        return PIPE_NAME
-    return os.path.join(state_dir(), "run", "broker.sock")
+    resolution = family.resolve(os.environ, PLATFORM)
+    return family.default_socket(resolution, PLATFORM)
 
 
 def socket_path(config: Config) -> str:
     """The environment first, then the config, then the default: the client's order."""
-    chosen = (
-        os.environ.get("KEY_BROKER_SOCKET")
-        or config.socket_override
-        or default_socket_path()
+    chosen = family.variable("socket", os.environ)
+    value = (
+        chosen.value
+        if chosen is not None
+        else config.socket_override or default_socket_path()
     )
     if PLATFORM == "win32":
-        pipe_name(chosen, "KEY_BROKER_SOCKET")
-    return chosen
+        # The message names the variable that was used, so an operator reading
+        # the refusal knows which name to fix.
+        pipe_name(value, (chosen.name if chosen is not None else None) or "socket")
+    return value
 
 
 def pipe_name(value: str, what: str) -> str:

@@ -41,7 +41,7 @@ def start_run(tmp_path, monkeypatch, capsys):
 def test_start_prints_the_three_paths_before_the_launch(start_run, tmp_path):
     out = start_run()
     assert "paths this start will use:" in out
-    assert "  socket: " in out and "broker.sock (default)" in out
+    assert "  socket: " in out and "keysteward.sock (default)" in out
     assert "  log: " in out and "(default)" in out.split("  log: ")[1].splitlines()[0]
     assert (
         "  status: " in out

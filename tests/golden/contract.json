@@ -26,11 +26,18 @@
   },
   "client_exit_codes": {"ok": 0, "usage": 2, "terminal": 2, "failed": 1, "no-broker": 10, "refused": 11, "no-key": 12, "unreadable": 13, "ended": 14, "unavailable": 15},
   "paths": {
+    "socket": "{state}/keysteward/run/keysteward.sock",
+    "config": "{config}/keysteward/config.toml",
+    "status": "{state}/keysteward/status",
+    "pid": "{state}/keysteward/pid"
+  },
+  "fallback_paths": {
     "socket": "{state}/key-broker/run/broker.sock",
     "config": "{config}/key-broker/config.toml",
     "status": "{state}/key-broker/status",
     "pid": "{state}/key-broker/pid"
   },
-  "environment": ["KEY_BROKER_SOCKET", "KEY_BROKER_CONFIG", "KEY_BROKER_STATUS", "KEY_BROKER_LOG"],
+  "environment": ["KEYSTEWARD_SOCKET", "KEYSTEWARD_CONFIG", "KEYSTEWARD_STATUS", "KEYSTEWARD_LOG"],
+  "environment_fallback": ["KEY_BROKER_SOCKET", "KEY_BROKER_CONFIG", "KEY_BROKER_STATUS", "KEY_BROKER_LOG"],
   "status_exit_codes": {"fresh": 0, "stale": 1, "none": 2}
 }
