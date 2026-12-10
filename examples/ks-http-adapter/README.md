@@ -10,10 +10,10 @@ ks_http_adapter.py [--client PATH] --service SERVICE --allow-path PATH [--allow-
 
 The token env name defaults to `KS_ADAPTER_TOKEN`. The URL env name defaults to `KS_ADAPTER_URL`.
 
-Example. This launches a tool with `OPENAI_API_KEY` and `OPENAI_BASE_URL` as the env names:
+Example. This launches a tool with `TOOL_API_KEY` and `TOOL_BASE_URL` as the env names:
 
 ```
-ks_http_adapter.py --service openai --allow-path /v1/ --token-env OPENAI_API_KEY --url-env OPENAI_BASE_URL -- python app.py
+ks_http_adapter.py --service openai --allow-path /v1/ --token-env TOOL_API_KEY --url-env TOOL_BASE_URL -- python app.py
 ```
 
 ## Setup

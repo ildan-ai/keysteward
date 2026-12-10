@@ -29,3 +29,4 @@
 /SOURCE_DATE_EPOCH                  @mike-ildan
 /tools/check_dist_launchers.py      @mike-ildan
 /tools/add_launcher_to_sbom.py      @mike-ildan
+/pointer/                           @mike-ildan

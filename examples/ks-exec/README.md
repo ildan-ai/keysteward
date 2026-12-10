@@ -11,7 +11,7 @@ ks_exec.py [--client PATH] --env ENVVAR=SERVICE [--env ENVVAR=SERVICE ...] -- CO
 Example:
 
 ```
-ks_exec.py --env OPENAI_API_KEY=openai -- python app.py
+ks_exec.py --env TOOL_API_KEY=openai -- python app.py
 ```
 
 ## How it works
