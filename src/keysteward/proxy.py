@@ -848,9 +848,11 @@ def audit_line(
     """One line per request: no header value, query, body or key.
 
     The parent pid is recorded for the reader of the log and never used to admit.
+    The mode is the fixed word `proxy`, placed before `tool=` as on the get path.
     """
     return (
-        f"audit {stamp} service={service} pid={pid} ppid={ppid} tool={tool} "
+        f"audit {stamp} service={service} pid={pid} ppid={ppid} mode=proxy "
+        f"tool={tool} "
         f"method={method} host={host} path={path} status={outcome.status} "
         f"req={outcome.request_bytes} resp={outcome.response_bytes} "
         f"ms={int(seconds * 1000)} result={outcome.result}"

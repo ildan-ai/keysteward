@@ -13,7 +13,14 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from keysteward import proxy as px
 from keysteward.errors import BrokerError
 from keysteward.peer.base import PeerVerifier
-from keysteward.ratelimit import HOUR_CEILING, SERVICE_MINUTE_CEILING, RateLimiter
+from keysteward.ratelimit import (
+    HAND_OUT_CEILING,
+    HOUR_CEILING,
+    SERVICE_MINUTE_CEILING,
+    HourLimiter,
+    RateLimiter,
+    hand_out_limiter,
+)
 from keysteward.table import KeyTable
 
 HEARTBEAT_SECONDS = 30
@@ -41,6 +48,8 @@ CODES = (
     "expired",
     "malformed",
 )
+# The results of a read that reached the key table: the audit line names the mode.
+HAND_OUT_RESULTS = ("ok", "rate-limited", "not-loaded")
 
 
 class SocketEndpoint:
@@ -78,6 +87,7 @@ class Server:
         elapsed: Callable[[], float],
         max_seconds: float,
         limiter: Optional[RateLimiter] = None,
+        hand_out: Optional[HourLimiter] = None,
         proxy_factory: Optional[
             Callable[[Callable[[str], None]], px.ProxyHandler]
         ] = None,
@@ -102,6 +112,17 @@ class Server:
             and self._limiter.per_service <= SERVICE_MINUTE_CEILING
         ):
             raise BrokerError("the read limiter is above the ceilings fixed in code")
+        # The hand-out hour bound is built by its factory, or it is the default.
+        # Anything else must prove it is a whole number within the ceiling.
+        self._hand_out = hand_out if hand_out is not None else hand_out_limiter()
+        bound = getattr(self._hand_out, "limit", None)
+        if (
+            type(self._hand_out) is not HourLimiter
+            or isinstance(bound, bool)
+            or not isinstance(bound, int)
+            or not 1 <= bound <= HAND_OUT_CEILING
+        ):
+            raise BrokerError("the hand-out limiter is above the ceiling fixed in code")
         self._refusals = RateLimiter(
             total=REFUSALS_PER_HOUR, per_service=REFUSALS_PER_MINUTE
         )
@@ -440,9 +461,18 @@ class Server:
         elif value is not None:
             # An ok line followed by an expired line for the same pid means the
             # cap passed during the reply and the value was withheld at the send.
-            self._audit(service, pid, tool, "ok")
+            self._audit(service, pid, tool, "ok", mode="hand-out")
         else:
-            self._audit(service, pid, tool, code, field)
+            # A read that reached the key table names its mode; a refusal made
+            # before that (peer, scope, unknown service) names none.
+            self._audit(
+                service,
+                pid,
+                tool,
+                code,
+                field,
+                mode="hand-out" if code in HAND_OUT_RESULTS else None,
+            )
         if value is not None:
             reply: Dict[str, object] = {"ok": True, "value": value}
         else:
@@ -503,7 +533,10 @@ class Server:
             return service, "peer-refused", verdict.pid, tool, None, "why=scope"
         if service not in self._get_services:
             return service, "proxy-only", verdict.pid, tool, None, None
-        limit = self._limiter.admit_why(service)
+        # One step under one lock: the hand-out hour is checked first, the read
+        # limiter counts, and only then is the hour counted, so a refused read is
+        # counted by none of them and two reads cannot both take the last place.
+        limit = self._hand_out.admit_through(service, self._limiter.admit_why)
         if limit is not None:
             return service, "rate-limited", verdict.pid, tool, None, f"limit={limit}"
         value = self._table.get(service)
@@ -543,6 +576,7 @@ class Server:
         tool: str,
         result: str,
         field: Optional[str] = None,
+        mode: Optional[str] = None,
     ) -> None:
         # Never a value. An unknown or hostile service name is cut to a safe shape.
         shown = service if service in self._services else "-"
@@ -550,8 +584,12 @@ class Server:
         # Only a read-limiter refusal names the bound, and only a Linux peer
         # refusal names its reason, from a closed list: never a path or a value.
         which = f" {field}" if field is not None else ""
+        # The mode is one of two fixed words, put before `tool=` so the end of
+        # the line, which readers match on, is as it was.
+        kind = f" mode={mode}" if mode is not None else ""
         self._log(
-            f"audit {stamp} service={shown} pid={pid} tool={tool} result={result}{which}"
+            f"audit {stamp} service={shown} pid={pid}{kind} tool={tool} "
+            f"result={result}{which}"
         )
 
 

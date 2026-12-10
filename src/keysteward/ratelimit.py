@@ -17,6 +17,11 @@ HOUR_CEILING = 1200
 SERVICE_MINUTE_CEILING = 30
 HOUR_KEY = "max_reads_per_hour"
 SERVICE_MINUTE_KEY = "max_reads_per_service_per_minute"
+# The reads of one hand-out service in an hour. Default and ceiling are fixed
+# here and read from nowhere else, so no file, table or variable can lift them.
+HAND_OUT_PER_HOUR = 30
+HAND_OUT_CEILING = 60
+HAND_OUT_KEY = "hand_out_max_per_hour"
 
 
 def checked_limit(key: str, value: object, ceiling: int) -> int:
@@ -107,6 +112,70 @@ class RateLimiter:
             return len(self._hour), {
                 name: len(recent) for name, recent in self._minute.items() if recent
             }
+
+
+class HourLimiter:
+    """Reads of each service in the trailing hour, bounded by one number.
+
+    It guards the hand-out services only; the proxy has its own limiter, so a
+    proxied request is never counted here. Built through `hand_out_limiter`.
+    """
+
+    def __init__(self, limit: int, now: Callable[[], float] = time.monotonic) -> None:
+        self._limit = limit
+        self._now = now
+        self._recent: Dict[str, Deque[float]] = {}
+        self._lock = threading.Lock()
+
+    @property
+    def limit(self) -> int:
+        return self._limit
+
+    @staticmethod
+    def _expire(recent: Deque[float], now: float) -> None:
+        while recent and now - recent[0] >= 3600:
+            recent.popleft()
+
+    def admit_through(
+        self, service: str, other: Callable[[str], Optional[str]]
+    ) -> Optional[str]:
+        """None when the read is admitted, else the bound that refused it.
+
+        The hour is checked, then `other` (the read limiter, which counts and
+        returns its refusing bound or None), then the hour is counted, all under
+        this limiter's own lock. A read that `other` refuses is counted by
+        neither, and two callers sharing one limiter cannot both take the last
+        place.
+        """
+        with self._lock:
+            now = self._now()
+            recent = self._recent.setdefault(service, deque())
+            self._expire(recent, now)
+            if len(recent) >= self._limit:
+                return "hand-out-hour"
+            why = other(service)
+            if why is None:
+                recent.append(now)
+            return why
+
+    def usage(self) -> Dict[str, int]:
+        """Reads admitted in the trailing hour, per service that has any."""
+        with self._lock:
+            now = self._now()
+            for recent in self._recent.values():
+                self._expire(recent, now)
+            return {name: len(r) for name, r in self._recent.items() if r}
+
+
+def hand_out_limiter(
+    limit: object = HAND_OUT_PER_HOUR, now: Callable[[], float] = time.monotonic
+) -> HourLimiter:
+    """The only way the broker builds the hand-out hour bound.
+
+    Refuses a value that is not a whole number from 1 to the ceiling; it never
+    clamps.
+    """
+    return HourLimiter(checked_limit(HAND_OUT_KEY, limit, HAND_OUT_CEILING), now)
 
 
 def read_limiter(

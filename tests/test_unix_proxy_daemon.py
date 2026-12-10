@@ -18,6 +18,7 @@ from test_broker import (
     needs_a_served_platform,
     start_env,
     write_config,
+    write_tool,
 )
 
 pytestmark = [
@@ -84,11 +85,17 @@ def test_the_real_daemon_serves_a_proxy_service_to_a_sanctioned_program(short_di
                 "value_format": "Bearer {key}",
             }
         },
+        # A program lists proxy services or hand-out services, never both, so
+        # the running tool holds the proxy service and a second program the key.
         sanctioned={
             "my-llm-cli": {
                 "path": str(short_dir / "my-llm-cli"),
-                "services": ["ALPHA_API_KEY", "GAMMA_API_KEY"],
-            }
+                "services": ["ALPHA_API_KEY"],
+            },
+            "my-launcher": {
+                "path": str(write_tool(short_dir, "my-launcher")),
+                "services": ["GAMMA_API_KEY"],
+            },
         },
         **({"interpreters": [sys.executable]} if sys.platform == "darwin" else {}),
     )
@@ -133,14 +140,18 @@ def test_the_real_daemon_serves_a_proxy_service_to_a_sanctioned_program(short_di
         code, text = steps["request-proxy"]
         assert code == "11"
         assert text.strip() == "key broker refused the request (upstream-unreachable)"
+        # The running tool lists the proxy service only, so a hand-out service
+        # is outside its scope and the broker refuses it as the scope refusal.
         code, text = steps["request-get"]
-        assert code == "11" and "unknown-service" in text
-        assert "GAMMA_API_KEY is a get service; ask with get" in text
+        assert code == "11" and "peer-refused" in text
         assert "proxy" in steps["mode-proxy"][1]
         code, text = steps["get-proxy"]
         assert code == "11" and "proxy-only" in text
+        # The running tool lists the proxy service only, so the key is outside its
+        # scope; the hand-out program that lists it is the other entry.
         code, text = steps["get-get"]
-        assert code == "0" and f"{SENTINEL}-GAMMA_API_KEY" in text
+        assert code == "11" and "peer-refused" in text
+        assert f"{SENTINEL}-GAMMA_API_KEY" not in text
     else:
         for label, expected in (
             ("request-proxy", "11"),

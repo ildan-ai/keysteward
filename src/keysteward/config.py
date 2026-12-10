@@ -14,6 +14,9 @@ from typing import Any, Dict, List, Optional, Tuple
 from keysteward import family
 from keysteward.errors import BrokerError
 from keysteward.ratelimit import (
+    HAND_OUT_CEILING,
+    HAND_OUT_KEY,
+    HAND_OUT_PER_HOUR,
     HOUR_CEILING,
     HOUR_KEY,
     PER_SERVICE_PER_MINUTE,
@@ -54,6 +57,7 @@ CONFIG_KEYS = frozenset(
         "agent_programs",
         HOUR_KEY,
         SERVICE_MINUTE_KEY,
+        HAND_OUT_KEY,
     }
 )
 # Fields that mean something only to the Windows service; elsewhere they are refused.
@@ -72,7 +76,7 @@ WINDOWS_KEY_REFUSALS = {
 }
 # The Windows service returns no key, so these limit nothing there; its own
 # [limits] table bounds the proxy.
-READ_LIMIT_KEYS = (HOUR_KEY, SERVICE_MINUTE_KEY, "max_proxy_connections")
+READ_LIMIT_KEYS = (HOUR_KEY, SERVICE_MINUTE_KEY, HAND_OUT_KEY, "max_proxy_connections")
 # The proxy connection ceiling an operator may raise the total concurrent proxy
 # connections to. The server's handler cap MAX_CONCURRENT_HANDLERS is 16, so a
 # higher ceiling could never be reached.
@@ -187,6 +191,9 @@ class Config:
     # Where the proxy connection ceiling came from: "config" when the file sets
     # `max_proxy_connections`.
     proxy_connections_source: str = "default"
+    # The reads of one hand-out service in an hour, and where the number came from.
+    hand_out_max_per_hour: int = HAND_OUT_PER_HOUR
+    hand_out_source: str = "default"
 
 
 def _program_data() -> str:
@@ -379,6 +386,27 @@ def _get_services(raw: Dict[str, Any], services: Tuple[str, ...]) -> Tuple[str, 
         if name not in services:
             raise BrokerError(f"get_services names {name}, which is not in services")
     return tuple(names)
+
+
+def _refuse_mixed_listing(
+    scopes: Dict[str, Tuple[str, ...]],
+    gets: Tuple[str, ...],
+    proxies: Dict[str, ProxyService],
+) -> None:
+    """A program lists hand-out services or proxy services, never both.
+
+    The one check `start` and `check` share, made at load before any approval.
+    Nothing reads a key, a variable or a flag to relax it. The message holds the
+    program and two service names only.
+    """
+    for program, listed in scopes.items():
+        hand = next((name for name in listed if name in gets), None)
+        proxy = next((name for name in listed if name in proxies), None)
+        if hand is not None and proxy is not None:
+            raise BrokerError(
+                f"{program} lists {hand} (hand-out) and {proxy} (proxy); a program "
+                "that holds a proxy service cannot also be handed a key"
+            )
 
 
 def _split_modes(
@@ -684,6 +712,7 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
             limits = replace(limits, connections=connections)
             connections_source = "config"
     sanctioned, scopes = _sanctioned_table(raw, services, win)
+    _refuse_mixed_listing(scopes, gets, proxies)
     agent_programs = _agent_programs(raw) if not on_windows else ()
     markers: Tuple[str, ...] = ()
     if "agent_env_markers" in raw:
@@ -711,6 +740,9 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
         SERVICE_MINUTE_KEY,
         raw.get(SERVICE_MINUTE_KEY, PER_SERVICE_PER_MINUTE),
         SERVICE_MINUTE_CEILING,
+    )
+    hand_out_per_hour = checked_limit(
+        HAND_OUT_KEY, raw.get(HAND_OUT_KEY, HAND_OUT_PER_HOUR), HAND_OUT_CEILING
     )
     override = raw.get("socket")
     if on_windows:
@@ -748,6 +780,8 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
             "config" if SERVICE_MINUTE_KEY in raw else "default",
         ),
         proxy_connections_source=connections_source,
+        hand_out_max_per_hour=hand_out_per_hour,
+        hand_out_source="config" if HAND_OUT_KEY in raw else "default",
         **windows,
     )
 

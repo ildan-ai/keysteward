@@ -62,6 +62,10 @@ max_reads_per_hour = 600
 # from 1 to 30; the default is 12.
 max_reads_per_service_per_minute = 12
 
+# Optional. Reads of each hand-out service in the last hour. Whole number from 1
+# to 60; the default is 30. It does not touch proxy services.
+hand_out_max_per_hour = 30
+
 # The services whose key a listed program may hold, because the program has to
 # hold the value (it puts it in a child's environment, say) or because the
 # target is loopback, which the proxy refuses.
@@ -97,12 +101,15 @@ value_format = "Bearer {key}"
 path = "/home/example/bin/my-llm-cli"
 services = ["EXAMPLE_API_KEY"]
 
+# A program that is handed a key lists hand-out services only.
 [sanctioned.my-batcher]
 path = "/home/example/bin/my-batcher"
-services = ["EXAMPLE_API_KEY", "EXAMPLE_TOOL_KEY"]
+services = ["EXAMPLE_TOOL_KEY"]
 ```
 
 Every service goes in exactly one place: a `[proxy.<SERVICE>]` table, or a name in `get_services`. A service in both is refused; a service in neither is refused with one line, `EXAMPLE_API_KEY has no [proxy.EXAMPLE_API_KEY] table; add one, or list it in get_services to hand the key to the listed program` for that service. To fix it, add the `[proxy.<SERVICE>]` table if the program only needs to call the service, or add the name to `get_services` if the program has to hold the key. A config from 0.1 has no mode lines, so every start with one is refused this way.
+
+A listed program lists hand-out services or proxy services, never both. A program that lists a name in `get_services` and a name with a `[proxy.<SERVICE>]` table is refused by `start` and by `check`, before any approval, with `<program> lists <S1> (hand-out) and <S2> (proxy); a program that holds a proxy service cannot also be handed a key`. No config key, variable or flag turns the rule off. Give the program that must hold a key its own `[sanctioned.<name>]` entry with hand-out services only.
 
 The string form of `[sanctioned]` is refused: each listed program is its own `[sanctioned.<name>]` table with `path` (absolute) and `services` (1 to 16 names from `services`). A program can ask only for the services it lists; asking for another service is refused as `peer-refused`, and the broker's log line ends with `why=scope`, for `get` and for `request` alike.
 

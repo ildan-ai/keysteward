@@ -61,10 +61,18 @@ value_format = "Bearer {key}"
 
 [sanctioned.my-agent]
 path = "/usr/local/bin/my-agent"
-services = ["api", "files"]
+services = ["api"]
+
+[sanctioned.my-launcher]
+path = "/usr/local/bin/my-launcher"
+services = ["files"]
 ```
 
 A get service is for a program that must hold the value, for example one that puts it in a child's environment, or for a target on loopback, which the proxy refuses. `get` for a proxy service is refused with `proxy-only`; `request` for a get service is refused with the reason that it is a get service.
+
+A listed program lists hand-out services or proxy services, never both: a program that holds a proxy service cannot also be handed a key. `start` and `check` refuse a program that lists one of each, before any approval, with `<program> lists <S1> (hand-out) and <S2> (proxy); a program that holds a proxy service cannot also be handed a key`. No config key, variable or flag turns the rule off. A hand-out service that no program lists is not an error.
+
+Reads of each hand-out service are also bounded by the optional top-level key `hand_out_max_per_hour`, a whole number from 1 to 60 with a default of 30. A value above 60, below 1, a string or a float refuses the start and is never clamped. The 31st read of one service in an hour at the default is refused as `rate-limited`, with `limit=hand-out-hour` on its audit line. The bound sits under the per-program total and the per-service minute limit, which also apply. A proxied request does not count against it. Every served read carries `mode=hand-out` and every proxied request carries `mode=proxy` in the audit line, which still holds no value, header, query or body. `keysteward status` lists the hand-out services first, then the proxy services, each with its own budget line.
 
 By default the broker makes at most 8 proxy connections at once, and no tool holds more than 4 of them. The optional top-level key `max_proxy_connections` raises the total, from 1 to 16:
 
@@ -73,6 +81,10 @@ max_proxy_connections = 12
 ```
 
 It is read from the config file alone; no environment variable, request field or command flag can set or raise it. Do not set it together with `[limits] connections`, which lowers the same total: a config that names both is refused. A connection past the total is refused with `busy` before its body is read, the `request` command then exits 11, and nothing is queued; the per-tool cap of 4 and every rate limit are unchanged. `keysteward status` prints the effective value and whether it came from the config or the default.
+
+## What a hand-out gives up
+
+keysteward's guarantees end when it hands out a value. After a hand-out the receiving program holds the key and can copy it, log it or pass it on; the peer check, the scope and the limits applied to the request, not to what the program does next.
 
 ## A dedicated vault
 

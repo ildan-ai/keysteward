@@ -872,7 +872,9 @@ def test_an_audit_line_names_what_happened_and_nothing_secret():
     rig = Rig()
     rig.send(header(path="/v1/things?token=SHOULDNOTSHOW"))
     (line,) = rig.lines
-    assert line.startswith("audit T service=alpha pid=77 ppid=0 tool=tool method=POST ")
+    assert line.startswith(
+        "audit T service=alpha pid=77 ppid=0 mode=proxy tool=tool method=POST "
+    )
     assert "host=api.example.com path=/v1/things status=200 req=2 resp=5" in line
     assert line.endswith("result=ok")
     assert "SHOULDNOTSHOW" not in line and "Authorization" not in line

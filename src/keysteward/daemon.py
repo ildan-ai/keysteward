@@ -27,7 +27,12 @@ from keysteward.peer import make_inspector, start_notes
 from keysteward.peer.base import PeerVerifier
 from keysteward.peer.none import NoInspector
 from keysteward.proxy import ProxyHandler
-from keysteward.ratelimit import read_limiter
+from keysteward.ratelimit import (
+    HourLimiter,
+    RateLimiter,
+    hand_out_limiter,
+    read_limiter,
+)
 from keysteward.rotating_log import RotatingLog, follow_stdio
 from keysteward.runners import make_op_checker
 from keysteward.server import Server, run_until_done
@@ -118,6 +123,33 @@ def _wait_for_stop(stop: threading.Event, server: Server, seconds: float) -> boo
         stop.wait(min(left, 0.25))
 
 
+def status_budget(
+    config: cfg.Config, limiter: RateLimiter, hand_out: HourLimiter
+) -> Dict[str, Any]:
+    """Counts and service names only, for `status`; never a value."""
+    hour_used, minute_used = limiter.usage()
+    data: Dict[str, Any] = {
+        "limits": {"hour": limiter.total, "service_minute": limiter.per_service},
+        "hour_used": hour_used,
+        "minute_used": minute_used,
+        "modes": {
+            "hand_out": list(config.get_services),
+            "proxy": [name for name in config.services if name in config.proxies],
+        },
+        "hand_out": {
+            "limit": hand_out.limit,
+            "source": config.hand_out_source,
+            "used": hand_out.usage(),
+        },
+    }
+    if config.proxies:
+        data["proxy_connections"] = {
+            "limit": config.limits.connections,
+            "source": config.proxy_connections_source,
+        }
+    return data
+
+
 def main(argv: List[str]) -> int:
     global _sink
     _send_ready_on_fd()
@@ -156,6 +188,7 @@ def main(argv: List[str]) -> int:
         limiter = read_limiter(
             config.max_reads_per_hour, config.max_reads_per_service_per_minute
         )
+        hand_out = hand_out_limiter(config.hand_out_max_per_hour)
         server = server_class(cfg.PLATFORM)(
             table,
             PeerVerifier(
@@ -172,6 +205,7 @@ def main(argv: List[str]) -> int:
             elapsed=elapsed,
             max_seconds=config.max_seconds,
             limiter=limiter,
+            hand_out=hand_out,
             proxy_factory=(_proxy_factory(config, table) if config.proxies else None),
         )
         # The lock first, so a second start never asks for a second fingerprint.
@@ -206,27 +240,12 @@ def main(argv: List[str]) -> int:
     for name in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(name, lambda *_: stop.set())
 
-    def budget() -> Dict[str, Any]:
-        """Counts only, for `status`; never a value."""
-        hour_used, minute_used = limiter.usage()
-        data: Dict[str, Any] = {
-            "limits": {"hour": limiter.total, "service_minute": limiter.per_service},
-            "hour_used": hour_used,
-            "minute_used": minute_used,
-        }
-        if config.proxies:
-            data["proxy_connections"] = {
-                "limit": config.limits.connections,
-                "source": config.proxy_connections_source,
-            }
-        return data
-
     heartbeat = beat_writer(
         beat_file,
         time.time,
         table.names,
         lambda: time.time() + config.max_seconds - elapsed(),
-        budget=budget,
+        budget=lambda: status_budget(config, limiter, hand_out),
     )
     hour_source, minute_source = config.read_limit_sources
     _log(
@@ -234,6 +253,11 @@ def main(argv: List[str]) -> int:
         f"reads_per_service_per_minute={limiter.per_service} "
         f"source={hour_source},{minute_source} "
         f"proxy_connections={config.limits.connections}"
+    )
+    # A line of its own, so the limits line keeps the fields it always had.
+    _log(
+        f"hand-out limit hand_out_per_hour={hand_out.limit} "
+        f"source={config.hand_out_source}"
     )
     _log(f"serving {', '.join(table.names())}")
     if config.proxies:
