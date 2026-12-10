@@ -53,12 +53,14 @@ def fake_venv(
             body += 'if [ $# -eq 0 ] || [ "$1" = service -a $# -eq 1 ]; then\n'
             body += f'  echo "{text}" >&2; exit 2\nfi\n'
             if windows:
-                body += f'if [ "$1" = get ]; then echo "{PROXY_ONLY}" >&2; exit 1; fi\n'
+                body += (
+                    f'if [ "$1" = get ]; then echo "{PROXY_ONLY}" >&2; exit 15; fi\n'
+                )
                 body += f'echo "{INSTALL_REFUSED} measured" >&2; exit 1\n'
         if name == "key-broker-get":
             body += f'if [ $# -eq 0 ]; then echo "{text}" >&2; exit 2; fi\n'
             if windows:
-                body += f'echo "{PROXY_ONLY}" >&2; exit 1\n'
+                body += f'echo "{PROXY_ONLY}" >&2; exit 15\n'
         body += "exit 0\n"
         script(scripts / f"{name}{suffix}", (overrides or {}).get(name, body))
     return root
@@ -124,8 +126,15 @@ def test_the_expected_windows_get_refusal_is_the_text_the_package_ships():
     assert tool.PROXY_ONLY == shipped
 
 
+def test_the_expected_windows_get_status_is_the_one_the_package_exits_with():
+    from keysteward.errors import Unavailable
+
+    statuses = {case[1] for _, case in tool.windows_cases() if case[2] == PROXY_ONLY}
+    assert statuses == {Unavailable.exit_code}
+
+
 def test_windows_get_that_adds_text_to_the_refusal_fails_the_check(tmp_path):
-    body = f'echo "{PROXY_ONLY} sk-leaked-value" >&2; exit 1\n'
+    body = f'echo "{PROXY_ONLY} sk-leaked-value" >&2; exit 15\n'
     venv = fake_venv(tmp_path, True, {"key-broker-get": body})
     failures = tool.check(venv, True)
     assert any("is not exactly" in line for line in failures)
