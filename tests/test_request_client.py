@@ -170,38 +170,43 @@ def test_an_upstream_error_status_still_exits_zero(short_dir, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("answer", "expected"),
+    ("answer", "expected", "code"),
     [
         (
             b'{"ok": false, "code": "peer-refused"}\n',
             "key broker refused the request (peer-refused)",
+            11,
         ),
         (
             b'{"ok": false, "code": "proxy-only"}\n',
             "key broker refused the request (proxy-only)",
+            11,
         ),
         (
             b'{"ok": false, "code": "unknown-service", "reason": '
             b'"gamma is a get service; ask with get"}\n',
             "key broker refused the request (unknown-service): "
             "gamma is a get service; ask with get",
+            11,
         ),
         (
             b'{"ok": false, "code": "not-loaded"}\n',
             f"key broker holds no usable key (not-loaded); {client.START_HINT}",
+            1,
         ),
         (
             b'{"ok": false, "code": "expired"}\n',
             f"key broker holds no usable key (expired); {client.START_HINT}",
+            1,
         ),
-        (b'{"ok": false, "code": "nope"}\n', "key broker sent an unreadable answer"),
-        (b"this is not json\n", "key broker sent an unreadable answer"),
+        (b'{"ok": false, "code": "nope"}\n', "key broker sent an unreadable answer", 1),
+        (b"this is not json\n", "key broker sent an unreadable answer", 1),
     ],
 )
 @socket_transport_only
-def test_refusal_lines(short_dir, monkeypatch, answer, expected):
+def test_refusal_lines(short_dir, monkeypatch, answer, expected, code):
     got = run(GOOD, monkeypatch, short_dir, stdin=b"x", answer=answer)
-    assert got.code == 1 and got.out == b"" and got.err == expected + "\n"
+    assert got.code == code and got.out == b"" and got.err == expected + "\n"
 
 
 @socket_transport_only
@@ -236,7 +241,7 @@ def test_a_terminal_standard_input_sends_no_body(short_dir, monkeypatch):
 def test_an_unusable_reason_is_not_echoed(short_dir, monkeypatch, reason):
     head = json.dumps({"ok": False, "code": "peer-refused", "reason": reason})
     got = run(GOOD, monkeypatch, short_dir, answer=head.encode() + b"\n")
-    assert got.code == 1 and got.out == b""
+    assert got.code == 11 and got.out == b""
     assert got.err == "key broker refused the request (peer-refused)\n"
 
 
