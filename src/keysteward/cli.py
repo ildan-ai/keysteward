@@ -48,6 +48,7 @@ HELP = (
     "  request  send one proxied request (body on standard input; --header NAME:VALUE)\n"
     "  --contract-version  print the client contract version"
 )
+CATEGORY = "A local credential broker."
 LINUX_HELP = (
     "\n  launcher  install or check the launcher that a tool's first line names"
 )
@@ -1044,7 +1045,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         _say(usage, err=True)
         return 2
     if args in (["--help"], ["-h"]):
-        _say(usage + "\n" + extended)
+        _say(usage + "\n" + CATEGORY + "\n" + extended)
         return 0
     if args == ["--contract-version"]:
         _say(str(CONTRACT_VERSION))

@@ -24,7 +24,12 @@ from test_broker import (
 
 @pytest.fixture(autouse=True)
 def plain_terminal(monkeypatch):
-    for name in ("CLAUDECODE", "OPENCODE", "KEY_BROKER_STAND_IN_VALUE"):
+    for name in (
+        "CLAUDECODE",
+        "OPENCODE",
+        "KEYSTEWARD_STAND_IN_VALUE",
+        "KEY_BROKER_STAND_IN_VALUE",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -103,3 +108,82 @@ class StandInOp:
 def test_a_set_but_empty_selector_is_a_failure_not_a_real_read():
     with pytest.raises(Exception, match="stand-in value"):
         standin.load_stand_in(KeyTable(), ("EXAMPLE_API_KEY",), "")
+
+
+NEW_NAME = "KEYSTEWARD_STAND_IN_VALUE"
+OLD_NAME = "KEY_BROKER_STAND_IN_VALUE"
+
+
+@pytest.mark.parametrize(
+    "environ, wanted",
+    [
+        ({}, None),
+        ({NEW_NAME: "new"}, "new"),
+        ({OLD_NAME: "old"}, "old"),
+        ({NEW_NAME: "new", OLD_NAME: "old"}, "new"),
+        ({NEW_NAME: "", OLD_NAME: "old"}, ""),
+        ({OLD_NAME: ""}, ""),
+        ({NEW_NAME: "new", OLD_NAME: ""}, "new"),
+    ],
+    ids=[
+        "neither",
+        "new-only",
+        "old-only",
+        "both-new-wins",
+        "new-empty-old-set-stays-empty",
+        "old-empty-only",
+        "new-set-old-empty",
+    ],
+)
+def test_the_selector_reads_the_new_name_first_then_the_old_one(environ, wanted):
+    assert standin.stand_in_value(environ) == wanted
+
+
+def run_daemon_in_process(short_dir, monkeypatch, env):
+    """Run the daemon main in this process with a counting stand for the real backend."""
+    op = fake_op(short_dir, GOOD_OP)
+    StandInOp.runs = 0
+    monkeypatch.setattr(daemon, "harden", lambda: None)
+    monkeypatch.setattr(daemon, "refuse_weak_ptrace_scope", lambda *a: None)
+    monkeypatch.setattr(daemon, "KeyTable", lambda: KeyTable())
+    monkeypatch.setattr(daemon, "make_op_checker", lambda path: StandInOp(op))
+    monkeypatch.setenv("XDG_STATE_HOME", str(short_dir / "state"))
+    monkeypatch.setenv("KEY_BROKER_STATUS", str(short_dir / "state" / "status"))
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(cfg, "MEASURED_PLATFORMS", frozenset({"darwin", "linux"}))
+    config = write_config(short_dir, max_hours=0.0001)
+    return daemon.main(["--config", str(config)])
+
+
+@needs_a_served_platform
+def test_the_old_selector_name_alone_still_serves_stand_in_values(
+    short_dir, monkeypatch
+):
+    monkeypatch.delenv(NEW_NAME, raising=False)
+    assert run_daemon_in_process(short_dir, monkeypatch, {OLD_NAME: "rehearsal"}) == 0
+    assert StandInOp.runs == 0, "the real backend was read under the old name"
+
+
+@needs_a_served_platform
+def test_an_empty_new_selector_with_the_old_one_set_never_reads_the_backend(
+    short_dir, monkeypatch
+):
+    env = {NEW_NAME: "", OLD_NAME: "rehearsal"}
+    assert run_daemon_in_process(short_dir, monkeypatch, env) != 0
+    assert StandInOp.runs == 0, "an empty selector fell through to the real backend"
+
+
+@needs_a_served_platform
+def test_an_empty_old_selector_alone_never_reads_the_backend(short_dir, monkeypatch):
+    monkeypatch.delenv(NEW_NAME, raising=False)
+    assert run_daemon_in_process(short_dir, monkeypatch, {OLD_NAME: ""}) != 0
+    assert StandInOp.runs == 0
+
+
+@needs_a_served_platform
+def test_no_selector_reads_the_real_backend(short_dir, monkeypatch):
+    monkeypatch.delenv(NEW_NAME, raising=False)
+    monkeypatch.delenv(OLD_NAME, raising=False)
+    assert run_daemon_in_process(short_dir, monkeypatch, {}) == 0
+    assert StandInOp.runs == 1

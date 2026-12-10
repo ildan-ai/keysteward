@@ -30,10 +30,10 @@ registry = load("check_registry_wheels")
 
 VERSION = "0.1.0"
 NAMES = [
-    f"ildan_keysteward-{VERSION}-py3-none-any.whl",
-    f"ildan_keysteward-{VERSION}-py3-none-manylinux2014_x86_64.musllinux_1_2_x86_64.whl",
-    f"ildan_keysteward-{VERSION}-py3-none-manylinux2014_aarch64.musllinux_1_2_aarch64.whl",
-    f"ildan_keysteward-{VERSION}.tar.gz",
+    f"keysteward-{VERSION}-py3-none-any.whl",
+    f"keysteward-{VERSION}-py3-none-manylinux2014_x86_64.musllinux_1_2_x86_64.whl",
+    f"keysteward-{VERSION}-py3-none-manylinux2014_aarch64.musllinux_1_2_aarch64.whl",
+    f"keysteward-{VERSION}.tar.gz",
 ]
 
 
@@ -86,7 +86,7 @@ def run_check(
             "--dist",
             str(base / "dist"),
             "--project",
-            "ildan-keysteward",
+            "keysteward",
             "--version",
             version,
             "--attempts",
@@ -103,7 +103,7 @@ def test_a_registry_serving_the_same_bytes_passes(tmp_path):
     sums = make_dist(tmp_path)
     served = Registry(payload(sums))
     assert run_check(tmp_path, served) == 0
-    assert served.urls == ["https://pypi.org/pypi/ildan-keysteward/0.1.0/json"]
+    assert served.urls == ["https://pypi.org/pypi/keysteward/0.1.0/json"]
 
 
 def test_an_older_wheel_the_registry_kept_is_refused_and_says_to_bump(tmp_path, capsys):
@@ -148,7 +148,7 @@ def test_a_registry_that_never_answers_is_refused(tmp_path):
 def test_a_file_on_the_registry_this_run_did_not_build_is_refused(tmp_path):
     sums = make_dist(tmp_path)
     extra = dict(sums)
-    extra[f"ildan_keysteward-{VERSION}-py3-none-win_amd64.whl"] = "0" * 64
+    extra[f"keysteward-{VERSION}-py3-none-win_amd64.whl"] = "0" * 64
     assert run_check(tmp_path, Registry(payload(extra))) == 1
 
 
@@ -197,7 +197,7 @@ def test_before_publish_an_older_file_under_the_same_name_is_refused(tmp_path, c
 
 def test_before_publish_a_file_this_run_did_not_build_is_refused(tmp_path):
     make_dist(tmp_path)
-    extra = {f"ildan_keysteward-{VERSION}-py3-none-win_amd64.whl": "0" * 64}
+    extra = {f"keysteward-{VERSION}-py3-none-win_amd64.whl": "0" * 64}
     assert run_check(tmp_path, Registry(payload(extra)), before_publish=True) == 1
 
 
@@ -508,7 +508,7 @@ def test_every_distribution_the_dev_extras_install_is_pinned_at_the_installed_ve
     installed = {norm(d.metadata["Name"]): d for d in metadata.distributions()}
     # Walk what the package requires, through what is installed. Tools the runner
     # image ships for its own use are not part of this closure.
-    todo = ["ildan-keysteward"]
+    todo = ["keysteward"]
     closure: Dict[str, str] = {}
     while todo:
         dist = installed[todo.pop()]

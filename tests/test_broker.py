@@ -1843,7 +1843,7 @@ def start_env(short_dir: Path, **extra: str) -> Dict[str, str]:
             "KEY_BROKER_LOG": str(short_dir / "broker.log"),
             "KEY_BROKER_STATUS": str(state / "keysteward" / "status"),
             "KEY_BROKER_CONFIG": str(write_config(short_dir)),
-            "KEY_BROKER_STAND_IN_VALUE": "throwaway-nonce",
+            "KEYSTEWARD_STAND_IN_VALUE": "throwaway-nonce",
             **extra,
         }
     )
@@ -2085,7 +2085,7 @@ def test_hardening_runs_before_the_first_read_of_1password(short_dir, monkeypatc
     monkeypatch.setattr(daemon, "make_op_checker", lambda op_path: SpyRunner(op))
     monkeypatch.delenv("CLAUDECODE", raising=False)
     monkeypatch.delenv("OPENCODE", raising=False)
-    monkeypatch.delenv("KEY_BROKER_STAND_IN_VALUE", raising=False)
+    monkeypatch.delenv("KEYSTEWARD_STAND_IN_VALUE", raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(short_dir / "state"))
     monkeypatch.setenv("KEY_BROKER_STATUS", str(short_dir / "state" / "status"))
     monkeypatch.setattr(cfg, "MEASURED_PLATFORMS", frozenset({"darwin", "linux"}))
@@ -2579,7 +2579,7 @@ def test_stand_in_mode_serves_generated_values_and_never_runs_op(short_dir):
         **{k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "OPENCODE")},
         "XDG_STATE_HOME": str(state),
         "KEY_BROKER_STATUS": str(state / "status"),
-        "KEY_BROKER_STAND_IN_VALUE": "throwaway-nonce",
+        "KEYSTEWARD_STAND_IN_VALUE": "throwaway-nonce",
         "PATH": f"{spy}{os.pathsep}{os.environ['PATH']}",
     }
     proc = subprocess.Popen(
@@ -2640,7 +2640,7 @@ def test_an_empty_stand_in_variable_fails_closed_instead_of_reading_1password(
         **{k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "OPENCODE")},
         "XDG_STATE_HOME": str(state),
         "KEY_BROKER_STATUS": str(state / "status"),
-        "KEY_BROKER_STAND_IN_VALUE": "",
+        "KEYSTEWARD_STAND_IN_VALUE": "",
     }
     result = subprocess.run(
         [*BROKER_ARGV, "--config", str(config)],
@@ -3027,9 +3027,9 @@ def start_as_linux(
     )
     monkeypatch.delenv("CLAUDECODE", raising=False)
     monkeypatch.delenv("OPENCODE", raising=False)
-    monkeypatch.delenv("KEY_BROKER_STAND_IN_VALUE", raising=False)
+    monkeypatch.delenv("KEYSTEWARD_STAND_IN_VALUE", raising=False)
     if stand_in is not None:
-        monkeypatch.setenv("KEY_BROKER_STAND_IN_VALUE", stand_in)
+        monkeypatch.setenv("KEYSTEWARD_STAND_IN_VALUE", stand_in)
     monkeypatch.setenv("XDG_STATE_HOME", str(short_dir / "state"))
     monkeypatch.setenv("KEY_BROKER_STATUS", str(short_dir / "state" / "status"))
     config = write_config(short_dir, max_hours=0.0001)

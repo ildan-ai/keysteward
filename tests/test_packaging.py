@@ -93,6 +93,46 @@ def test_the_wheel_declares_the_six_console_scripts(dist):
     assert scripts == STABLE
 
 
+def project_version() -> str:
+    import tomllib
+
+    with (REPO / "pyproject.toml").open("rb") as handle:
+        return str(tomllib.load(handle)["project"]["version"])
+
+
+def metadata_field(metadata: str, field: str) -> str:
+    prefix = f"{field}: "
+    return next(
+        line[len(prefix) :] for line in metadata.splitlines() if line.startswith(prefix)
+    )
+
+
+def test_the_wheel_and_the_sdist_carry_the_new_distribution_name(dist):
+    version = project_version()
+    assert dist["wheel"].name == f"keysteward-{version}-py3-none-any.whl"
+    assert dist["sdist"].name == f"keysteward-{version}.tar.gz"
+    metadata = read_metadata(dist["wheel"], "METADATA")
+    assert metadata_field(metadata, "Name") == "keysteward"
+    assert metadata_field(metadata, "Version") == version
+    assert "A local credential broker" in metadata_field(metadata, "Summary")
+
+
+def test_the_sdist_metadata_carries_the_new_distribution_name(dist):
+    version = project_version()
+    with tarfile.open(dist["sdist"]) as archive:
+        member = archive.extractfile(f"keysteward-{version}/PKG-INFO")
+        assert member is not None
+        metadata = member.read().decode()
+    assert metadata_field(metadata, "Name") == "keysteward"
+    assert metadata_field(metadata, "Version") == version
+
+
+def test_the_wheel_holds_only_the_one_import_package_and_its_metadata(dist):
+    with zipfile.ZipFile(dist["wheel"]) as archive:
+        tops = {name.split("/")[0] for name in archive.namelist()}
+    assert tops == {"keysteward", f"keysteward-{project_version()}.dist-info"}
+
+
 def example_members(names: List[str]) -> List[str]:
     """Archive members that belong to the examples folder or to an adapter."""
     markers = ("examples/", "ks_http_adapter", "ks-http-adapter", "ks_exec", "ks-exec")

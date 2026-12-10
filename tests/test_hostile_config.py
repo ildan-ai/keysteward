@@ -64,7 +64,7 @@ IDS = ["nested", "oversize", "not-utf8", "not-toml", "unreadable", "folder"]
 def plain_terminal(monkeypatch):
     monkeypatch.delenv("CLAUDECODE", raising=False)
     monkeypatch.delenv("OPENCODE", raising=False)
-    monkeypatch.delenv("KEY_BROKER_STAND_IN_VALUE", raising=False)
+    monkeypatch.delenv("KEYSTEWARD_STAND_IN_VALUE", raising=False)
 
 
 @pytest.mark.skipif(os.getuid() == 0, reason="root can read a mode 0 file")

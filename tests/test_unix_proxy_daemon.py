@@ -73,7 +73,7 @@ def parse_steps(text: str) -> dict:
 
 
 def test_the_real_daemon_serves_a_proxy_service_to_a_sanctioned_program(short_dir):
-    env = start_env(short_dir, KEY_BROKER_STAND_IN_VALUE=SENTINEL)
+    env = start_env(short_dir, KEYSTEWARD_STAND_IN_VALUE=SENTINEL)
     config = write_config(
         short_dir,
         services=["ALPHA_API_KEY", "GAMMA_API_KEY"],

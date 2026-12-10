@@ -78,7 +78,7 @@ class Fakes:
 
 
 def clear_markers(monkeypatch) -> None:
-    for name in ("CLAUDECODE", "OPENCODE", "KEY_BROKER_STAND_IN_VALUE"):
+    for name in ("CLAUDECODE", "OPENCODE", "KEYSTEWARD_STAND_IN_VALUE"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -326,7 +326,7 @@ def test_a_stand_in_daemon_runs_no_session_check(daemon_call, monkeypatch):
     fakes = Fakes()
     fakes.daemon_boom = True
     fakes.install(monkeypatch)
-    monkeypatch.setenv("KEY_BROKER_STAND_IN_VALUE", "")
+    monkeypatch.setenv("KEYSTEWARD_STAND_IN_VALUE", "")
     code, reads, captured = daemon_call()
     assert fakes.calls == []
     assert code == 2

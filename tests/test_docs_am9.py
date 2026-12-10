@@ -1,11 +1,10 @@
-"""The release documents say what 0.2.0 changes: one approval, no vault isolation claim.
+"""The 0.2.0 documents say what that release changed: one approval, no vault isolation claim.
 
 These read the documents as data, so a later edit that drops a stated control fails
 here. Every assertion message names the file and the missing or offending text.
 """
 
 import re
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -117,7 +116,7 @@ def test_the_readme_tells_how_to_verify_a_release():
     verify = section(body, "## Verify a release")
     for word in (
         "gh attestation verify",
-        "https://pypi.org/integrity/ildan-keysteward/",
+        "https://pypi.org/integrity/keysteward/",
         "sha256sum",
         "rebuild-check.yml",
     ):
@@ -276,10 +275,7 @@ def test_the_vault_check_flags_an_old_style_vault_sentence():
     assert bad, "the vault check does not flag an old style vault isolation sentence"
 
 
-def test_the_release_version_is_0_2_0_everywhere_it_is_stated():
-    with (REPO / "pyproject.toml").open("rb") as handle:
-        project = tomllib.load(handle)["project"]
-    assert project["version"] == "0.2.0", "pyproject.toml: version is not 0.2.0"
+def test_the_0_2_0_changelog_section_is_kept_as_history():
     changelog = text("CHANGELOG.md")
     lines = changelog.splitlines()
     new = next(i for i, ln in enumerate(lines) if ln.strip() == "## [0.2.0]")

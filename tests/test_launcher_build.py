@@ -153,7 +153,7 @@ def test_pip_picks_the_linux_wheel_on_linux_and_the_pure_wheel_elsewhere(
                 str(target),
                 "--find-links",
                 str(folder),
-                "ildan-keysteward",
+                "keysteward",
             ],
             capture_output=True,
             text=True,

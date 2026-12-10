@@ -139,4 +139,4 @@ jobs:
           merge-multiple: true
       - name: Compare the rebuilt files with the registry and the release
         shell: bash
-        run: python3 tools/check_rebuild.py --rebuilt rebuilt --project ildan-keysteward --version "$VERSION" --repo "$REPO"
+        run: python3 tools/check_rebuild.py --rebuilt rebuilt --project keysteward --version "$VERSION" --repo "$REPO"

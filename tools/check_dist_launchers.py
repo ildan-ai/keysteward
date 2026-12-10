@@ -26,7 +26,7 @@ NATIVE_SIDE = {
 }
 
 
-DISTRIBUTION = "ildan_keysteward"
+DISTRIBUTION = "keysteward"
 
 
 def wheel_name(arch: str, version: str) -> str:
