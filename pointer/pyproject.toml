@@ -1,0 +1,28 @@
+# The last release of the old project name. It ships no module, no script and no
+# dependency: the old and the new project both own the import package `keysteward`,
+# so anything here that installed it would fight the new project's files.
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ildan-keysteward"
+version = "0.2.1"
+description = "Moved: this project is now keysteward. Install keysteward in a new environment."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+authors = [{ name = "ILDAN" }]
+classifiers = [
+    "Development Status :: 7 - Inactive",
+    "License :: OSI Approved :: Apache Software License",
+    "Topic :: Security",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/ildan-ai/keysteward"
+"New project" = "https://pypi.org/project/keysteward/"
+Issues = "https://github.com/ildan-ai/keysteward/issues"
+
+[tool.setuptools]
+packages = []

@@ -230,4 +230,4 @@ The words `agent-ancestor` and `no-terminal` are not log rows: they are the refu
 
 On a Linux kernel older than 6.5, `start` fails before anything is read from the password manager with one line naming the kernel version it found: `Linux kernel <release> has no SO_PEERPIDFD; keysteward needs Linux 6.5 or later`. The daemon does not serve. Upgrade the kernel.
 
-The client prints one line to stderr and exits with a code from 10 to 15 (see [the contract](contract.md)). A config file that exists but cannot be opened, read or parsed is also a refusal: the client does not guess another socket. The line names the reason.
+The client prints one line to stderr and exits with a code from 10 to 15 (see [the contract](contract.md)). A config file that exists but cannot be opened, read or parsed, or that the broker would refuse as untrusted (the file or any folder above it writable by group or others, or the file not owned by you), is also a refusal: the client does not guess another socket. The line names the reason.

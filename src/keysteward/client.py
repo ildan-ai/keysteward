@@ -10,8 +10,9 @@ key logic: the broker decides who may read what, by the peer check.
 The socket is $KEYSTEWARD_SOCKET (fallback name $KEY_BROKER_SOCKET), else the
 `socket` field of the broker config at the path the resolver names, else the
 default under the resolved family's state folder. A config file that
-exists but cannot be opened, read or parsed is a refusal, never a reason to
-try another socket. On macOS the request goes to a Mach service named after the
+exists but cannot be opened, read or parsed, or that the broker would refuse as
+untrusted (a path or an owner another account controls), is a refusal, never a
+reason to try another socket. On macOS the request goes to a Mach service named after the
 same socket path; no socket is opened.
 """
 
@@ -28,6 +29,7 @@ from keysteward.config import read_config_file
 from keysteward.errors import (
     BrokerError,
     ClientError,
+    NoConfigFile,
     NotRunning,
     NoUsableKey,
     Refused,
@@ -95,8 +97,12 @@ def socket_path() -> str:
         )
     config_file = family.resolve(os.environ, config.PLATFORM).config.value
     try:
-        configured = read_config_file(config_file).get("socket")
-    except FileNotFoundError:
+        if on_windows:
+            configured = read_config_file(config_file).get("socket")
+        else:
+            # The broker's own rule: a config another account can write is not obeyed.
+            configured = config.read_trusted_config(config_file).get("socket")
+    except (FileNotFoundError, NoConfigFile):
         configured = None
     except BrokerError as exc:
         raise RuntimeError(f"key broker config unusable: {exc}") from None

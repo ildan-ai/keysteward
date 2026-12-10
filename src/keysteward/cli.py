@@ -260,14 +260,16 @@ def _lenient_socket_choice(resolution: Resolution) -> Choice:
     `status` must never fail or refuse because of a config file it only peeks
     at, so a missing or unreadable file leaves the family default in place.
     """
-    from keysteward.config import read_config_file
+    from keysteward.config import PLATFORM, read_config_file, read_trusted_config
     from keysteward.errors import BrokerError
     from keysteward.family import Choice
 
     if resolution.socket.name is not None:
         return resolution.socket
     try:
-        configured = read_config_file(resolution.config.value).get("socket")
+        # Only a config the client would obey names a socket here.
+        read = read_config_file if PLATFORM == "win32" else read_trusted_config
+        configured = read(resolution.config.value).get("socket")
     except (OSError, BrokerError):
         configured = None
     if isinstance(configured, str) and configured:

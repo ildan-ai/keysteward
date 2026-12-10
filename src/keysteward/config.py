@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional, Tuple
 
 from keysteward import family
-from keysteward.errors import BrokerError
+from keysteward.errors import BrokerError, NoConfigFile
 from keysteward.ratelimit import (
     HAND_OUT_CEILING,
     HAND_OUT_KEY,
@@ -687,7 +687,14 @@ def is_sid(value: object) -> bool:
     return all(int(part) <= 0xFFFFFFFF for part in value.split("-")[3:])
 
 
-def _read_trusted(path: str, win: Optional[Win32]) -> Dict[str, Any]:
+def read_trusted_config(path: str, win: Optional[Win32] = None) -> Dict[str, Any]:
+    """The parsed config, read only if its path and owner are trusted.
+
+    The one rule for the broker and the client: the file and every folder above
+    it are owned by this user or root and not writable by group or others, the
+    file is owned by this user, and a link is judged by what it points to. A file
+    that is not there is `NoConfigFile`; every other problem is a `BrokerError`.
+    """
     shown = os.path.abspath(path)
     try:
         if win is not None:
@@ -698,7 +705,7 @@ def _read_trusted(path: str, win: Optional[Win32]) -> Dict[str, Any]:
                 raise BrokerError("the config must be owned by this user")
         return read_config_file(real)
     except FileNotFoundError:
-        raise BrokerError(f"no config file at {shown}") from None
+        raise NoConfigFile(f"no config file at {shown}") from None
     except OSError as exc:
         raise BrokerError(f"cannot read config {shown}: {exc.strerror}") from None
 
@@ -710,7 +717,7 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
         win = real_win32()
     if not on_windows:
         win = None
-    raw = _read_trusted(path, win)
+    raw = read_trusted_config(path, win)
     for name in raw:
         if name not in CONFIG_KEYS:
             raise BrokerError(f"unknown config field {name}")

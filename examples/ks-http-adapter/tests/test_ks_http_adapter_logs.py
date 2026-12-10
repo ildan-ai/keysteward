@@ -145,9 +145,9 @@ def test_custom_env_names(tmp_path):
             "--allow-path",
             "/v1",
             "--token-env",
-            "OPENAI_API_KEY",
+            "TOOL_API_KEY",
             "--url-env",
-            "OPENAI_BASE_URL",
+            "TOOL_BASE_URL",
             "--",
             child,
         ],
@@ -155,8 +155,8 @@ def test_custom_env_names(tmp_path):
     )
     assert proc.returncode == 0, proc.stderr
     child_env = json.loads(dump.read_text())
-    assert len(child_env["OPENAI_API_KEY"]) >= 32
-    assert child_env["OPENAI_BASE_URL"].startswith("http://127.0.0.1:")
+    assert len(child_env["TOOL_API_KEY"]) >= 32
+    assert child_env["TOOL_BASE_URL"].startswith("http://127.0.0.1:")
     assert "KS_ADAPTER_TOKEN" not in child_env
     assert "KS_ADAPTER_URL" not in child_env
     assert guard.exists()

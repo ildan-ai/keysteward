@@ -233,6 +233,8 @@ Windows serves nobody in this release. On Windows a process can read the memory 
 ## Documents
 
 - [Quickstart](docs/quickstart.md)
+- [Client contract](docs/contract.md)
+- [Example adapters](docs/adapters.md)
 - [Threat model](docs/threat-model.md)
 - [Windows measurements](docs/windows-measurements.md)
 - [Security policy](SECURITY.md)

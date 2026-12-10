@@ -28,6 +28,10 @@ class BrokerError(Exception):
     """A start-up or config failure. The message never carries a key."""
 
 
+class NoConfigFile(BrokerError):
+    """The config file is not there; a caller that has a default may go on without it."""
+
+
 class ClientError(RuntimeError):
     """One client failure. `message` is the frozen stderr line, never a value."""
 
