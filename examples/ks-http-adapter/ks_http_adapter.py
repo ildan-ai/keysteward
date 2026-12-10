@@ -28,6 +28,7 @@ import resource
 import secrets
 import signal
 import socket
+import socketserver
 import struct
 import subprocess
 import sys
@@ -333,6 +334,12 @@ def make_server(
     class Server(http.server.ThreadingHTTPServer):
         daemon_threads = True
         allow_reuse_address = True
+
+        def server_bind(self):
+            # The base class looks up a name for the address here, and a slow
+            # name server would hold up the launched tool for many seconds.
+            socketserver.TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
 
     server = Server((host, port), Handler)
     # A surprising bind target (multicast, any-address tricks) would expose

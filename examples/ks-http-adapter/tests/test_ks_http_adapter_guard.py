@@ -87,6 +87,18 @@ def test_make_server_good_bind_is_loopback():
         server.server_close()
 
 
+def test_binding_looks_up_no_name(monkeypatch):
+    module = load_adapter()
+
+    def lookup(*args):
+        raise AssertionError("a name was looked up")
+
+    for name in ("getfqdn", "gethostbyaddr"):
+        monkeypatch.setattr(socket, name, lookup)
+    server = module.make_server("127.0.0.1", 0, "svc", ALLOW, "unused", TOKEN)
+    server.server_close()
+
+
 def _wrong_headers():
     off = TOKEN[:-1] + ("0" if TOKEN[-1] != "0" else "1")
     return {
