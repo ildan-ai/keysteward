@@ -442,12 +442,37 @@ def _print_summary(loaded: Config) -> None:
         f"hand-out limit: {loaded.hand_out_max_per_hour} reads an hour per service "
         f"({loaded.hand_out_source}, ceiling {HAND_OUT_CEILING})"
     )
+    # A bound that cannot be reached is warned about, never refused: the three
+    # keys stay independent and the smallest one wins.
+    reachable = min(
+        loaded.max_reads_per_hour, 60 * loaded.max_reads_per_service_per_minute
+    )
+    if loaded.hand_out_max_per_hour > reachable:
+        if loaded.hand_out_max_per_hour > loaded.max_reads_per_hour:
+            binds = (
+                f"max_reads_per_hour {loaded.max_reads_per_hour}: the total binds first"
+            )
+        else:
+            binds = (
+                "60 times max_reads_per_service_per_minute "
+                f"{loaded.max_reads_per_service_per_minute} ({reachable}): "
+                "the minute bound binds first"
+            )
+        _say(f"hand_out_max_per_hour {loaded.hand_out_max_per_hour} is above {binds}")
     if loaded.proxies:
-        from keysteward.config import PROXY_CONNECTIONS_CEILING
+        from keysteward.config import IDLE_CEILING, PROXY_CONNECTIONS_CEILING
 
         _say(
             f"proxy connections: {loaded.limits.connections} at once "
-            f"({loaded.proxy_connections_source}, max {PROXY_CONNECTIONS_CEILING})"
+            f"({loaded.proxy_connections_source}), "
+            f"{loaded.limits.per_tool_connections} per program "
+            f"({loaded.proxy_per_program_source}); max {PROXY_CONNECTIONS_CEILING}"
+        )
+        if loaded.limits.per_tool_connections >= loaded.limits.connections:
+            _say("one program can hold every proxy connection")
+        _say(
+            f"proxy idle: {math.ceil(loaded.limits.idle_seconds)} seconds "
+            f"({loaded.proxy_idle_source}; max {IDLE_CEILING})"
         )
 
 
@@ -856,6 +881,7 @@ def _status_checks() -> int:
             raise ValueError("not a finite time")
         budget = _budget_line(data, services)
         proxy_line = _proxy_connections_line(data)
+        idle_line = _proxy_idle_line(data)
         hand_out_lines, proxy_names = _class_lines(data, services)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         _say("stale: the status file is unreadable")
@@ -884,6 +910,8 @@ def _status_checks() -> int:
         _say(f"proxy services: {', '.join(proxy_names) if proxy_names else 'none'}")
     if proxy_line:
         _say(proxy_line)
+    if idle_line:
+        _say(idle_line)
     return 0
 
 
@@ -1013,14 +1041,51 @@ def _proxy_connections_line(data: Dict[str, object]) -> Optional[str]:
     if "proxy_connections" not in data:
         return None
     field = data["proxy_connections"]
-    if not isinstance(field, dict) or set(field) != {"limit", "source"}:
+    # A broker older than the per-program setting reports no `per_program`.
+    shape = {"limit", "source"}
+    if not isinstance(field, dict) or set(field) not in (
+        shape,
+        shape | {"per_program"},
+    ):
         raise ValueError("proxy_connections is not a limit and a source")
     limit = _count(field["limit"], 1, PROXY_CONNECTIONS_CEILING)
     source = field["source"]
     if source not in ("default", "config"):
         raise ValueError("proxy_connections has an unknown source")
     ceiling = PROXY_CONNECTIONS_CEILING
-    return f"proxy connections: {limit} at once ({source}, max {ceiling})"
+    if "per_program" not in field:
+        return f"proxy connections: {limit} at once ({source}, max {ceiling})"
+    share = field["per_program"]
+    if not isinstance(share, dict) or set(share) != shape:
+        raise ValueError("per_program is not a limit and a source")
+    per_program = _count(share["limit"], 1, PROXY_CONNECTIONS_CEILING)
+    share_source = share["source"]
+    if share_source not in ("default", "config"):
+        raise ValueError("per_program has an unknown source")
+    return (
+        f"proxy connections: {limit} at once ({source}), "
+        f"{per_program} per program ({share_source}); max {ceiling}"
+    )
+
+
+def _proxy_idle_line(data: Dict[str, object]) -> Optional[str]:
+    """The proxy idle line, or None when the broker did not report one.
+
+    A field of the wrong shape, a number out of range or an unknown source is a
+    file that cannot be trusted and raises ValueError, like the budget fields.
+    """
+    from keysteward.config import IDLE_CEILING
+
+    if "proxy_idle" not in data:
+        return None
+    field = data["proxy_idle"]
+    if not isinstance(field, dict) or set(field) != {"limit", "source"}:
+        raise ValueError("proxy_idle is not a limit and a source")
+    limit = _count(field["limit"], 1, IDLE_CEILING)
+    source = field["source"]
+    if source not in ("default", "config"):
+        raise ValueError("proxy_idle has an unknown source")
+    return f"proxy idle: {limit} seconds ({source}; max {IDLE_CEILING})"
 
 
 # ------------------------------ entry points ------------------------------

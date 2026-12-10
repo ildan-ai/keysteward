@@ -45,8 +45,9 @@ CONNECT_SECONDS = 8.0
 WRITE_SECONDS = 30.0
 # How long the broker may take to begin an answer: the upstream's total time and a margin.
 FIRST_BYTE_SECONDS = DEFAULT_LIMITS.total_seconds + 30
-# Between two chunks of a streamed answer: the upstream's idle limit and a margin.
-CHUNK_SECONDS = DEFAULT_LIMITS.idle_seconds + 30
+# Between two chunks of a streamed answer: the highest idle bound a broker can be
+# set to, and a margin. The client reads no config; the broker answers first.
+CHUNK_SECONDS = config.IDLE_CEILING + 30
 MAX_BODY = DEFAULT_LIMITS.request_bytes
 MAX_REASON = 200
 

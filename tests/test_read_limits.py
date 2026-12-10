@@ -65,7 +65,7 @@ RAISED_LIMITS_LINE = (
     "3 reads a minute per service (config, ceiling 30)"
 )
 DEFAULT_HAND_OUT_LINE = (
-    "hand-out limit: 30 reads an hour per service (default, ceiling 60)"
+    "hand-out limit: 30 reads an hour per service (default, ceiling 1200)"
 )
 FIRST = FIVE[0]
 

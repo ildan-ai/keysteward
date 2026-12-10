@@ -81,6 +81,17 @@ WINDOWS_CODES = (
     "busy",
 )
 END_OF_BODY = struct.pack(">I", 0)
+# The bounds a `limit` or `busy` refusal names in the audit line, as `limit=<bound>`.
+# A closed list of fixed words: never a value, a header or a body.
+LIMIT_BOUNDS = (
+    "broker-connections",
+    "program-connections",
+    "service-minute",
+    "hour",
+    "idle",
+    "total-time",
+    "response-size",
+)
 
 
 class Malformed(Exception):
@@ -90,10 +101,12 @@ class Malformed(Exception):
 class Refusal(Exception):
     """A request refused with one of the closed codes."""
 
-    def __init__(self, code: str, reason: str = "") -> None:
+    def __init__(self, code: str, reason: str = "", bound: str = "") -> None:
         super().__init__(reason or code)
         self.code = code
         self.reason = reason
+        # For a `limit` or `busy` answer: which bound refused, from LIMIT_BOUNDS.
+        self.bound = bound
 
 
 class Source(Protocol):
@@ -792,7 +805,10 @@ class _Cutoff:
 
 
 class Slots:
-    """Upstream connections: 8 at once, and no sanctioned tool holds more than 4."""
+    """Upstream connections: a total at once, and no tool holds more than its share.
+
+    The share caps one tool and reserves nothing for any other.
+    """
 
     def __init__(self, total: int, per_tool: int) -> None:
         self._total = total
@@ -830,6 +846,8 @@ class Outcome:
     status: int = 0
     request_bytes: int = 0
     response_bytes: int = 0
+    # Which bound refused a `limit` or `busy` request, from LIMIT_BOUNDS; else "".
+    bound: str = ""
 
 
 def audit_line(
@@ -850,12 +868,19 @@ def audit_line(
     The parent pid is recorded for the reader of the log and never used to admit.
     The mode is the fixed word `proxy`, placed before `tool=` as on the get path.
     """
+    # A `limit` or `busy` line names the bound from a closed list, as the
+    # hand-out path does: a fixed word, never a value, header or body.
+    bound = (
+        f" limit={outcome.bound}"
+        if outcome.result in ("limit", "busy") and outcome.bound in LIMIT_BOUNDS
+        else ""
+    )
     return (
         f"audit {stamp} service={service} pid={pid} ppid={ppid} mode=proxy "
         f"tool={tool} "
         f"method={method} host={host} path={path} status={outcome.status} "
         f"req={outcome.request_bytes} resp={outcome.response_bytes} "
-        f"ms={int(seconds * 1000)} result={outcome.result}"
+        f"ms={int(seconds * 1000)} result={outcome.result}{bound}"
     )
 
 
@@ -928,10 +953,12 @@ class ProxyHandler:
             self._run(header, proxy, stream, out, tool, outcome, still_open)
         except Refusal as refusal:
             outcome.result = refusal.code
+            outcome.bound = refusal.bound
             self._answer_code(out, refusal.code)
         except TimeoutError:
             # The client stopped reading: the request is aborted and the slot goes back.
             outcome.result = "limit"
+            outcome.bound = "idle"
         except OSError:
             outcome.result = "client-closed"
         self._log(
@@ -967,15 +994,22 @@ class ProxyHandler:
         # handler thread in the body phase; the key is read only just before the send.
         reason = self._slots.try_acquire(tool)
         if reason is not None:
-            raise Refusal(reason, "upstream slots")
+            raise Refusal(
+                reason,
+                "upstream slots",
+                "broker-connections" if reason == "busy" else "program-connections",
+            )
         try:
-            if not self._rate.admit(header.service):
-                raise Refusal("limit", "request rate")
+            why = self._rate.admit_why(header.service)
+            if why is not None:
+                raise Refusal("limit", "request rate", why)
             if self._table.get(header.service) is None:
                 raise Refusal("not-loaded")
             try:
+                # The calling client's stall, not the vendor's silence: it stays
+                # at 120 seconds, or the idle bound if that is lower.
                 body = stream.read_exact(
-                    header.body_len, limits.idle_seconds, limits.total_seconds
+                    header.body_len, limits.client_idle_seconds, limits.total_seconds
                 )
             except Malformed:
                 raise Refusal("malformed", "the body did not arrive") from None
@@ -1016,7 +1050,7 @@ class ProxyHandler:
         # the connector and its later waits use the time left, never a new total.
         left = deadline - self._clock()
         if left <= 0:
-            raise Refusal("limit", "the total time passed")
+            raise Refusal("limit", "the total time passed", "total-time")
         watchdog = threading.Timer(left, holder.cut)
         watchdog.daemon = True
         watchdog.start()
@@ -1037,7 +1071,7 @@ class ProxyHandler:
                 )
                 holder.set(connection)
                 if late.is_set() or self._clock() >= deadline:
-                    raise Refusal("limit", "the total time passed")
+                    raise Refusal("limit", "the total time passed", "total-time")
                 # A request admitted before a stop or the cap must not send the
                 # key after it; this is the last check before the key leaves.
                 if still_open is not None and not still_open():
@@ -1053,24 +1087,32 @@ class ProxyHandler:
                     body,
                 )
                 if late.is_set() or self._clock() >= deadline:
-                    raise Refusal("limit", "the total time passed")
+                    raise Refusal("limit", "the total time passed", "total-time")
             except TimeoutError:
                 if after_deadline():
-                    raise Refusal("limit", "the total time passed") from None
-                raise Refusal("limit", "the upstream was too slow") from None
+                    raise Refusal(
+                        "limit", "the total time passed", "total-time"
+                    ) from None
+                raise Refusal("limit", "the upstream was too slow", "idle") from None
             except ssl.SSLError:
                 if after_deadline():
-                    raise Refusal("limit", "the total time passed") from None
+                    raise Refusal(
+                        "limit", "the total time passed", "total-time"
+                    ) from None
                 raise Refusal("upstream-tls") from None
             except (OSError, http.client.HTTPException):
                 if after_deadline():
-                    raise Refusal("limit", "the total time passed") from None
+                    raise Refusal(
+                        "limit", "the total time passed", "total-time"
+                    ) from None
                 raise Refusal("upstream-unreachable") from None
             outcome.status = response.status
             headers = self._answer_headers(response, scanner)
             line = self._header_line(response.status, headers)
             if len(line) > MAX_HEADER_LINE:
-                raise Refusal("limit", "the answer header line is over the bound")
+                raise Refusal(
+                    "limit", "the answer header line is over the bound", "response-size"
+                )
             self._write(out, line)
             self._stream_body(response, scanner, out, outcome, deadline, late)
         finally:
@@ -1109,7 +1151,9 @@ class ProxyHandler:
             or any(len(n) > MAX_HEADER_NAME for n in relayed)
             or any(len(v) > MAX_HEADER_VALUE for v in relayed.values())
         ):
-            raise Refusal("limit", "the answer headers are over the bounds")
+            raise Refusal(
+                "limit", "the answer headers are over the bounds", "response-size"
+            )
         return relayed
 
     @staticmethod
@@ -1143,15 +1187,16 @@ class ProxyHandler:
             while True:
                 left = deadline - self._clock()
                 if left <= 0:
-                    raise Refusal("limit", "total time")
+                    raise Refusal("limit", "total time", "total-time")
                 try:
+                    # The vendor's silence between chunks follows the idle bound.
                     response.wait_at_most(min(limits.idle_seconds, left))
                     data = response.read(RELAY_CHUNK)
                 except TimeoutError:
-                    raise Refusal("limit", "idle") from None
+                    raise Refusal("limit", "idle", "idle") from None
                 except (OSError, http.client.HTTPException):
                     if late.is_set():
-                        raise Refusal("limit", "total time") from None
+                        raise Refusal("limit", "total time", "total-time") from None
                     raise Refusal(
                         "upstream-unreachable", "the answer broke off"
                     ) from None
@@ -1159,7 +1204,7 @@ class ProxyHandler:
                     break
                 outcome.response_bytes += len(data)
                 if outcome.response_bytes > limits.response_bytes:
-                    raise Refusal("limit", "response size")
+                    raise Refusal("limit", "response size", "response-size")
                 try:
                     safe = scanner.scan(data)
                 except Reflected:
@@ -1171,6 +1216,7 @@ class ProxyHandler:
                 self._write(out, frame(rest))
         except Refusal as refusal:
             verdict = refusal.code
+            outcome.bound = refusal.bound
         outcome.result = verdict
         self._write(out, END_OF_BODY + json.dumps({"result": verdict}).encode() + b"\n")
 

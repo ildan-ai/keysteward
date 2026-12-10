@@ -63,8 +63,17 @@ max_reads_per_hour = 600
 max_reads_per_service_per_minute = 12
 
 # Optional. Reads of each hand-out service in the last hour. Whole number from 1
-# to 60; the default is 30. It does not touch proxy services.
+# to 1200; the default is 30. It does not touch proxy services. The total above
+# and the minute limit also apply, and the smallest of the three wins.
 hand_out_max_per_hour = 30
+
+# Optional, and only for a config with proxy services. How many proxy
+# connections one program may hold (1 to 16, default 4, never above the total),
+# the total (1 to 16, default 8) and how long a vendor may stay silent in seconds
+# (30 to 900, default 120). Each is read from this file only.
+# max_proxy_connections_per_program = 4
+# max_proxy_connections = 8
+# proxy_idle_seconds = 120
 
 # The services whose key a listed program may hold, because the program has to
 # hold the value (it puts it in a child's environment, say) or because the
