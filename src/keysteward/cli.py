@@ -15,12 +15,20 @@ import signal
 import subprocess
 import sys
 import time
-from typing import Dict, List, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Dict, List, Mapping, Optional, Sequence
 
 from keysteward.peer.base import LIBC_MODULE_NAMES
 from keysteward.rotating_log import open_log_fd
 
+if TYPE_CHECKING:
+    from keysteward.config import Config
+    from keysteward.family import Choice, Resolution
+
 HINT = "key broker is not running; start it in a terminal with key-broker-start"
+LEFTOVER_WARNING = (
+    "warning: the old ildan-keysteward distribution is installed in this "
+    "environment; create a new environment for the new one"
+)
 START_REFUSAL = "refusing: starting the key broker is the operator's act; run it in a plain terminal"
 MIN_PYTHON = (3, 11)
 CONTRACT_VERSION = 1
@@ -35,6 +43,7 @@ HELP = (
     "  start   start the daemon in the background (run it in a plain terminal)\n"
     "  stop    stop the daemon this start recorded\n"
     "  status  report whether the daemon is alive and inside its cap\n"
+    "  check   validate the config offline and print the paths and where each came from\n"
     "  get     print one secret to a pipe, for a listed program\n"
     "  request  send one proxied request (body on standard input; --header NAME:VALUE)\n"
     "  --contract-version  print the client contract version"
@@ -137,15 +146,16 @@ def is_broker(pid: int, recorded: Dict[str, str]) -> bool:
 # ------------------------------ state files -------------------------------
 
 
-def _paths() -> Dict[str, str]:
-    from keysteward.config import log_path, state_dir, status_path
+def _paths(resolution: Optional[Resolution] = None) -> Dict[str, str]:
+    from keysteward import family
 
-    state = state_dir()
+    if resolution is None:
+        resolution = family.resolve()
     return {
-        "state": state,
-        "log": log_path(),
-        "pid": os.path.join(state, "pid"),
-        "status": status_path(),
+        "state": resolution.state,
+        "log": resolution.log.value,
+        "pid": resolution.pid,
+        "status": resolution.status.value,
     }
 
 
@@ -167,7 +177,12 @@ def effective_path_lines(
     lines = ["paths this start will use:"]
     for label, path in (("socket", socket), ("log", log), ("status", status)):
         source = sources[label]
-        note = f"set by {source}" if source.startswith("KEY_BROKER_") else source
+        # Either family's variable name is a planted path and is shown as such.
+        note = (
+            f"set by {source}"
+            if source.startswith(("KEYSTEWARD_", "KEY_BROKER_"))
+            else source
+        )
         lines.append(f"  {label}: {_visible(path)} ({note})")
         if label == "socket" and isinstance(service, str):
             lines.append(f"  service: {service} (instance: the socket path)")
@@ -179,20 +194,135 @@ def path_sources(
 ) -> Dict[str, str]:
     """Where each path comes from: a variable name, the config, or the default.
 
-    The socket order is the client's: variable, then config, then default.
+    The socket order is the client's: variable, then config, then default. Both
+    variable families are named, so an operator sees which name moved a path.
     """
-    socket = "default"
-    if environ.get("KEY_BROKER_SOCKET"):
-        socket = "KEY_BROKER_SOCKET"
-    elif config_socket:
-        socket = "config"
+    from keysteward import family
+
+    socket = family.variable("socket", environ)
+    log = family.variable("log", environ)
+    status = family.variable("status", environ)
     return {
-        "socket": socket,
-        "log": "KEY_BROKER_LOG" if environ.get("KEY_BROKER_LOG") else "default",
-        "status": "KEY_BROKER_STATUS"
-        if environ.get("KEY_BROKER_STATUS")
-        else "default",
+        "socket": (socket.name or "default")
+        if socket is not None
+        else ("config" if config_socket else "default"),
+        "log": (log.name or "default") if log is not None else "default",
+        "status": (status.name or "default") if status is not None else "default",
     }
+
+
+def _origin_text(choice: Choice) -> str:
+    """How one path's origin reads in the family lines: variable, config or default."""
+    if choice.origin in ("new", "fallback"):
+        return f"{choice.origin}: {choice.name}"
+    return choice.origin  # "config" for a socket from the file, else "default"
+
+
+def family_lines(resolution: Resolution, socket_choice: Choice) -> List[str]:
+    """The family and path lines `status` and `check` print, in this order.
+
+    The socket arrives as its own choice because the client's order - variable,
+    then the config file's `socket` field, then the family default - is applied
+    by the caller, leniently where the verb must not fail.
+    """
+    from keysteward.family import Choice
+
+    lines = [f"family: {resolution.family}"]
+    if resolution.family == "old":
+        lines[0] = (
+            "family: old (fallback; copy the config to "
+            f"{_visible(resolution.default_config)} before the old names end)"
+        )
+    items: List[tuple[str, Choice]] = [
+        ("config", resolution.config),
+        ("state", Choice(resolution.state, None, "default")),
+        ("socket", socket_choice),
+        ("log", resolution.log),
+        ("status", resolution.status),
+        ("pid", Choice(resolution.pid, None, "default")),
+    ]
+    for label, choice in items:
+        lines.append(f"  {label}: {_visible(choice.value)} ({_origin_text(choice)})")
+    # A differing pair of names is a note, never a refusal: the new name wins.
+    for label in resolution.conflicts:
+        name = label.upper()
+        lines.append(
+            f"  note: KEYSTEWARD_{name} and KEY_BROKER_{name} differ; "
+            f"KEYSTEWARD_{name} is used"
+        )
+    return lines
+
+
+def _lenient_socket_choice(resolution: Resolution) -> Choice:
+    """The socket as the client orders it, read leniently: any problem is "not set".
+
+    `status` must never fail or refuse because of a config file it only peeks
+    at, so a missing or unreadable file leaves the family default in place.
+    """
+    from keysteward.config import read_config_file
+    from keysteward.errors import BrokerError
+    from keysteward.family import Choice
+
+    if resolution.socket.name is not None:
+        return resolution.socket
+    try:
+        configured = read_config_file(resolution.config.value).get("socket")
+    except (OSError, BrokerError):
+        configured = None
+    if isinstance(configured, str) and configured:
+        return Choice(configured, None, "config")
+    return resolution.socket
+
+
+def _named_path_problem(label: str, path: str) -> Optional[str]:
+    """Why a variable-named path must not be written, or None when it may be.
+
+    A parent that does not exist yet is no refusal: `start` creates the folders
+    it needs itself, private, so there is nothing on disk to distrust.
+    """
+    from keysteward import family
+
+    try:
+        return family.named_path_problem(label, path)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return f"{label}: {path}: {exc.strerror or exc}"
+
+
+def _first_named_path_problem(resolution: Resolution) -> Optional[str]:
+    """The first refusal among the variable-named socket, log and status paths."""
+    for label, chosen in (
+        ("socket", resolution.socket),
+        ("log", resolution.log),
+        ("status", resolution.status),
+    ):
+        if chosen.name is None:
+            continue
+        problem = _named_path_problem(label, chosen.value)
+        if problem is not None:
+            # The variable is named, so the operator knows which one to fix.
+            return f"keysteward: {chosen.name}: {problem}"
+    return None
+
+
+def leftover_distribution() -> bool:
+    """Whether the old distribution is installed beside this one, in this environment.
+
+    Two copies in one environment import whichever comes first on the path, so
+    the operator is told to give the new one its own environment.
+    """
+    from importlib.metadata import distributions
+
+    seen: set[str] = set()
+    for dist in distributions():
+        try:
+            name = dist.metadata["Name"]
+        except Exception:  # a distribution that cannot be read is not evidence
+            continue
+        if isinstance(name, str):
+            seen.add(name.lower())
+    return "keysteward" in seen and "ildan-keysteward" in seen
 
 
 def read_pidfile(path: str) -> Optional[Dict[str, str]]:
@@ -248,46 +378,36 @@ def state_dir_problem(path: str) -> Optional[str]:
     """
     # Same rule as the socket folder: an owned folder is made private, a
     # foreign owner is the case we cannot fix.
-    if os.stat(path).st_uid != os.getuid():
+    problem = state_dir_owner_problem(path)
+    if problem is None:
+        os.chmod(path, 0o700)
+    return problem
+
+
+def state_dir_owner_problem(path: str) -> Optional[str]:
+    """The read-only half of `state_dir_problem`: refuses a foreign owner, changes nothing.
+
+    `check` uses it so it refuses what `start` would refuse without ever
+    changing a mode. A folder that does not exist yet is fine: `start` makes it.
+    """
+    try:
+        owner = os.stat(path).st_uid
+    except FileNotFoundError:
+        return None
+    if owner != os.getuid():
         return f"{path} must be owned by this user"
-    os.chmod(path, 0o700)
     return None
 
 
-def start(version_info: Optional[Sequence[int]] = None) -> int:
-    version = tuple(sys.version_info[:2] if version_info is None else version_info[:2])
-    if version < MIN_PYTHON:
-        found = "%d.%d" % version
-        _say(f"key-broker needs Python 3.11 or later; python3 is {found}", err=True)
-        return 1
-    refusal = START_REFUSAL
-    if _in_agent_session():
-        _say(refusal, err=True)
-        return 1
+def _print_summary(loaded: Config) -> None:
+    """What will be trusted, printed before any approval is asked for.
+
+    `start` and `check` both print this block, so an operator sees the same
+    picture from either verb.
+    """
     from keysteward import config as cfg
-    from keysteward import session
-    from keysteward.errors import BrokerError
     from keysteward.ratelimit import HOUR_CEILING, SERVICE_MINUTE_CEILING
 
-    try:
-        session.verify_start()
-    except session.SessionRefusal as exc:
-        _say(f"{refusal} (why={exc.why})", err=True)
-        return 1
-    try:
-        loaded = cfg.load_config(cfg.config_path(None))
-    except BrokerError as exc:
-        _say(f"key-broker: {exc}", err=True)
-        return 1
-    if _in_agent_session(loaded.agent_env_markers):
-        _say(refusal, err=True)
-        return 1
-    try:
-        session.verify_start(getattr(loaded, "agent_programs", ()))
-    except session.SessionRefusal as exc:
-        _say(f"{refusal} (why={exc.why})", err=True)
-        return 1
-    # The operator reads what will be trusted before any approval is asked for.
     _say("sanctioned tools this start will serve:")
     for name, path in sorted(loaded.sanctioned.items()):
         _say(f"  {name}: {path}")
@@ -323,15 +443,59 @@ def start(version_info: Optional[Sequence[int]] = None) -> int:
             f"({loaded.proxy_connections_source}, max {PROXY_CONNECTIONS_CEILING})"
         )
 
-    paths = _paths()
+
+def start(version_info: Optional[Sequence[int]] = None) -> int:
+    version = tuple(sys.version_info[:2] if version_info is None else version_info[:2])
+    if version < MIN_PYTHON:
+        found = "%d.%d" % version
+        _say(f"key-broker needs Python 3.11 or later; python3 is {found}", err=True)
+        return 1
+    refusal = START_REFUSAL
+    if _in_agent_session():
+        _say(refusal, err=True)
+        return 1
+    from keysteward import config as cfg
+    from keysteward import session
+    from keysteward.errors import BrokerError
+
+    try:
+        session.verify_start()
+    except session.SessionRefusal as exc:
+        _say(f"{refusal} (why={exc.why})", err=True)
+        return 1
+    try:
+        loaded = cfg.load_config(cfg.config_path(None))
+    except BrokerError as exc:
+        _say(f"key-broker: {exc}", err=True)
+        return 1
+    if _in_agent_session(loaded.agent_env_markers):
+        _say(refusal, err=True)
+        return 1
+    try:
+        session.verify_start(getattr(loaded, "agent_programs", ()))
+    except session.SessionRefusal as exc:
+        _say(f"{refusal} (why={exc.why})", err=True)
+        return 1
+    # A path a variable named is written exactly as named, so it passes the
+    # same trust walk here, before anything is written, as the config did.
+    from keysteward import family
+
+    resolution = family.resolve()
+    problem = _first_named_path_problem(resolution)
+    if problem:
+        _say(problem, err=True)
+        return 1
+    _print_summary(loaded)
+    paths = _paths(resolution)
+    paths["socket"] = cfg.socket_path(loaded)
     # A planted variable cannot move these without the operator seeing it here.
     service: Optional[str] = None
     if cfg.PLATFORM == "darwin":
         from keysteward import mach
 
-        service = mach.service_name(cfg.socket_path(loaded))
+        service = mach.service_name(paths["socket"])
     for line in effective_path_lines(
-        cfg.socket_path(loaded),
+        paths["socket"],
         paths["log"],
         paths["status"],
         path_sources(loaded.socket_override, os.environ),
@@ -389,13 +553,19 @@ LOADER_PREFIXES = ("LD_", "DYLD_")
 
 
 def daemon_environment(environ: Mapping[str, str], ready_fd: str) -> Dict[str, str]:
-    """The environment the daemon starts with: the caller's, minus loader variables."""
+    """The environment the daemon starts with: the caller's, minus loader variables.
+
+    The old handshake name is dropped too: the daemon reads only
+    KEYSTEWARD_READY_FD, so a stale fallback name must not reach it.
+    """
     kept = {
         k: v
         for k, v in environ.items()
-        if not k.startswith(LOADER_PREFIXES) and k not in LIBC_MODULE_NAMES
+        if not k.startswith(LOADER_PREFIXES)
+        and k not in LIBC_MODULE_NAMES
+        and k != "KEY_BROKER_READY_FD"
     }
-    return {**kept, "KEY_BROKER_READY_FD": ready_fd}
+    return {**kept, "KEYSTEWARD_READY_FD": ready_fd}
 
 
 def _launch(paths: Dict[str, str]) -> int:
@@ -606,7 +776,53 @@ def status() -> int:
 
         _say(status_line())
     say_log_state(_paths()["log"])
+    # The family lines come last, after everything status printed before.
+    from keysteward import family
+
+    resolution = family.resolve()
+    for line in family_lines(resolution, _lenient_socket_choice(resolution)):
+        _say(line)
     return code
+
+
+def check() -> int:
+    """The offline check: the paths and their sources, then the config, then the names.
+
+    It never opens a socket, starts a process, reads a key or writes anything:
+    every step is a read or a print, so it is safe beside a running broker.
+    """
+    from keysteward import config as cfg
+    from keysteward import family
+    from keysteward.errors import BrokerError
+
+    resolution = family.resolve()
+    for line in family_lines(resolution, _lenient_socket_choice(resolution)):
+        _say(line)
+    try:
+        loaded = cfg.load_config(cfg.config_path(None))
+    except BrokerError as exc:
+        _say(f"keysteward: {exc}", err=True)
+        return 1
+    problem = _first_named_path_problem(resolution)
+    if problem:
+        _say(problem, err=True)
+        return 1
+    problem = state_dir_owner_problem(resolution.state)
+    if problem:
+        _say(problem, err=True)
+        return 1
+    _print_summary(loaded)
+    if cfg.PLATFORM == "darwin":
+        # The client and the daemon derive this name from the socket path, so
+        # showing it here lets the operator compare it with the one `start` prints.
+        from keysteward import mach
+
+        service = mach.service_name(cfg.socket_path(loaded))
+        _say(f"  service: {service} (instance: the socket path)")
+    if leftover_distribution():
+        _say(LEFTOVER_WARNING)
+    _say("check: ok")
+    return 0
 
 
 def say_log_state(log: str) -> None:
@@ -741,7 +957,7 @@ def _proxy_connections_line(data: Dict[str, object]) -> Optional[str]:
 def main(argv: Optional[List[str]] = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     usage = (
-        "usage: keysteward {start|stop|status|get <SERVICE>|"
+        "usage: keysteward {start|stop|status|check|get <SERVICE>|"
         "request <SERVICE> <METHOD> <PATH>}"
     )
     from keysteward import config as cfg
@@ -781,6 +997,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             return handled
     if verb in ("start", "stop", "status") and not rest:
         return {"start": start, "stop": stop, "status": status}[verb]()
+    # `check` is a macOS and Linux verb; on Windows it falls through to the
+    # usage refusal, as the other unimplemented verbs do.
+    if verb == "check" and not windows and not rest:
+        return check()
     _say(usage, err=True)
     return 2
 

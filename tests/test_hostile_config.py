@@ -96,7 +96,7 @@ def test_the_client_refuses_and_does_not_fall_back_to_the_default_socket(
 ):
     served = rig(AllowAll())
     # A broker answers at the default path, so a fallback would get a value.
-    default = short_dir / "state" / "key-broker" / "run" / "broker.sock"
+    default = short_dir / "state" / "keysteward" / "run" / "keysteward.sock"
     default.parent.mkdir(parents=True)
     default.symlink_to(served.path)
     path = make(short_dir)
@@ -120,7 +120,7 @@ def test_the_client_refuses_and_does_not_fall_back_to_the_default_socket(
 @socket_transport_only
 def test_a_missing_config_still_uses_the_default_socket(short_dir, rig):
     served = rig(AllowAll())
-    default = short_dir / "state" / "key-broker" / "run" / "broker.sock"
+    default = short_dir / "state" / "keysteward" / "run" / "keysteward.sock"
     default.parent.mkdir(parents=True)
     default.symlink_to(served.path)
     env = {k: v for k, v in os.environ.items() if not k.startswith("KEY_BROKER")}

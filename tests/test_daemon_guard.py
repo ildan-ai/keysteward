@@ -414,6 +414,17 @@ def test_owned_by_session_never_claims_the_real_log_holder_with_a_temp_file() ->
     )
 
 
+def test_owned_by_session_never_claims_the_new_name_log_holder_either() -> None:
+    """A broker on the project-named log is the operator's real one too."""
+    assert not daemon_guard.owned_by_session(
+        77,
+        "secret-token",
+        _read_env_fake({77: "HOME=/srv/op"}),
+        lambda pid: ["/srv/op/Library/Logs/keysteward.log", "/private/tmp/ss.x/sock"],
+        ["/tmp", "/private/tmp"],
+    )
+
+
 def test_owned_by_session_claims_a_token_holder_even_with_the_real_log() -> None:
     """The token proves the daemon is ours, even when it holds the real log."""
     assert daemon_guard.owned_by_session(

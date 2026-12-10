@@ -592,6 +592,7 @@ def test_start_and_stop_refuse_in_an_agent_session(script, variable, short_dir):
     assert result.returncode == 1
     assert b"refusing" in result.stderr
     assert not (short_dir / "key-broker").exists()
+    assert not (short_dir / "keysteward").exists()
 
 
 def test_the_start_refusal_is_the_broker_own_check_not_only_the_wrapper():
@@ -954,9 +955,10 @@ def test_a_config_nested_too_deeply_is_refused(short_dir):
 def test_the_default_config_is_config_toml_and_a_leftover_json_is_not_read(
     short_dir, monkeypatch
 ):
+    monkeypatch.delenv("KEYSTEWARD_CONFIG", raising=False)
     monkeypatch.delenv("KEY_BROKER_CONFIG", raising=False)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(short_dir))
-    assert cfg.config_path(None) == str(short_dir / "key-broker" / "config.toml")
+    assert cfg.config_path(None) == str(short_dir / "keysteward" / "config.toml")
     leftover = short_dir / "config.json"
     leftover.write_text(
         json.dumps({"sanctioned": {"my-llm-cli": str(write_tool(short_dir))}})
@@ -1829,13 +1831,17 @@ def test_a_sanctioned_tool_read_from_standard_input_is_refused(live):
 def start_env(short_dir: Path, **extra: str) -> Dict[str, str]:
     """An operator's plain terminal, with a stand-in daemon and state under short_dir."""
     state = short_dir / "state"
+    # A path a variable names must sit under folders closed to others, whatever
+    # umask the test run has.
+    state.mkdir(mode=0o700, exist_ok=True)
+    state.chmod(0o700)
     env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "OPENCODE")}
     env.pop("KEY_BROKER_LOG", None)
     env.update(
         {
             "XDG_STATE_HOME": str(state),
             "KEY_BROKER_LOG": str(short_dir / "broker.log"),
-            "KEY_BROKER_STATUS": str(state / "key-broker" / "status"),
+            "KEY_BROKER_STATUS": str(state / "keysteward" / "status"),
             "KEY_BROKER_CONFIG": str(write_config(short_dir)),
             "KEY_BROKER_STAND_IN_VALUE": "throwaway-nonce",
             **extra,
@@ -1848,14 +1854,14 @@ def test_send_ready_on_fd_writes_and_removes_the_variable(monkeypatch):
     """The daemon helper writes one byte to the fd and pops the environment
     variable so nothing the daemon starts inherits it."""
     read_fd, write_fd = os.pipe()
-    env = {"KEY_BROKER_READY_FD": str(write_fd)}
+    env = {"KEYSTEWARD_READY_FD": str(write_fd)}
     try:
         with monkeypatch.context() as m:
             m.setattr(os, "environ", env)
             daemon._send_ready_on_fd()
         data = os.read(read_fd, 1)
         assert data == b"."
-        assert "KEY_BROKER_READY_FD" not in env
+        assert "KEYSTEWARD_READY_FD" not in env
     finally:
         os.close(read_fd)
         try:
@@ -1876,7 +1882,7 @@ def test_send_ready_on_fd_ignores_a_closed_or_bad_fd(monkeypatch):
     """OSError from a stale fd is silently ignored."""
     read_fd, write_fd = os.pipe()
     os.close(read_fd)
-    env = {"KEY_BROKER_READY_FD": str(write_fd)}
+    env = {"KEYSTEWARD_READY_FD": str(write_fd)}
     try:
         with monkeypatch.context() as m:
             m.setattr(os, "environ", env)
@@ -3309,8 +3315,8 @@ def test_make_op_checker_builds_the_linux_runner_on_the_real_path(short_dir):
 @pytest.mark.parametrize(
     ("platform", "expected"),
     [
-        ("darwin", "home/Library/Logs/key-broker.log"),
-        ("linux", "state/key-broker/key-broker.log"),
+        ("darwin", "home/Library/Logs/keysteward.log"),
+        ("linux", "state/keysteward/keysteward.log"),
     ],
 )
 def test_start_puts_the_log_where_each_os_keeps_logs(

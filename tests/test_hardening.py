@@ -207,7 +207,7 @@ def test_the_daemon_is_not_given_loader_variables():
         "HOME": "/h",
     }
     env = cli.daemon_environment(given, "9")
-    assert set(env) == {"HOME", "KEY_BROKER_READY_FD"}
+    assert set(env) == {"HOME", "KEYSTEWARD_READY_FD"}
 
 
 @pytest.mark.parametrize("name", ["GCONV_PATH", "LOCPATH", "NLSPATH"])
@@ -215,7 +215,7 @@ def test_the_daemon_is_not_given_a_variable_that_names_libc_modules(name):
     env = cli.daemon_environment({name: "/x", "HOME": "/h"}, "9")
     assert name not in env
     assert env["HOME"] == "/h"
-    assert env["KEY_BROKER_READY_FD"] == "9"
+    assert env["KEYSTEWARD_READY_FD"] == "9"
 
 
 def test_the_daemon_and_the_peer_check_share_one_libc_module_list():

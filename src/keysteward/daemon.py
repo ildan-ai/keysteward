@@ -34,7 +34,7 @@ from keysteward.server import Server, run_until_done
 from keysteward.server_mach import MachServer
 from keysteward.table import KeyTable
 
-KEY_BROKER_READY_FD = "KEY_BROKER_READY_FD"
+KEYSTEWARD_READY_FD = "KEYSTEWARD_READY_FD"
 
 # Exit status when the server gave up while the daemon was serving.
 SERVER_FAILED_EXIT = 3
@@ -66,7 +66,7 @@ def _send_ready_on_fd() -> None:
     Writes one byte to the pipe named by the variable and removes the variable,
     so nothing the daemon starts inherits it.
     """
-    raw = os.environ.pop(KEY_BROKER_READY_FD, "")
+    raw = os.environ.pop(KEYSTEWARD_READY_FD, "")
     if not raw.isdecimal():
         return
     fd = int(raw)

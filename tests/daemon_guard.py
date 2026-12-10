@@ -335,7 +335,11 @@ def process_paths(pid: int) -> List[str]:
 
 # A daemon holding the operator's real log is never claimed, even if it also
 # holds a file under a temp root.
-OPERATOR_LOG_SUFFIX = "/Library/Logs/key-broker.log"
+# Both the old and the project-named log file count: a broker may run on either.
+OPERATOR_LOG_SUFFIXES = (
+    "/Library/Logs/key-broker.log",
+    "/Library/Logs/keysteward.log",
+)
 
 
 def temp_roots() -> Set[str]:
@@ -366,7 +370,7 @@ def owned_by_session(
     if _has_session_entry(read_env(pid), token):
         return True
     paths = list(read_paths(pid))
-    if any(path.endswith(OPERATOR_LOG_SUFFIX) for path in paths):
+    if any(path.endswith(OPERATOR_LOG_SUFFIXES) for path in paths):
         return False
     return any(
         path == root or path.startswith(root + "/") for path in paths for root in roots

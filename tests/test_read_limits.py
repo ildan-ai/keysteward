@@ -824,8 +824,15 @@ def write_status(
 
 
 def without_launcher_line(text: str) -> List[str]:
-    """Linux `status` adds one launcher line; these tests are about the budget."""
-    return [x for x in text.splitlines() if not x.startswith("launcher:")]
+    """`status` adds a launcher line (Linux) and the family block; these tests are
+    about the budget, so both are left out."""
+    family_block = ("family:", "  config:", "  state:", "  socket:")
+    family_block += ("  log:", "  status:", "  pid:", "  note:")
+    return [
+        x
+        for x in text.splitlines()
+        if not x.startswith("launcher:") and not x.startswith(family_block)
+    ]
 
 
 def test_the_budget_line_after_a_known_number_of_admissions(

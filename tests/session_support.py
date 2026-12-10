@@ -243,7 +243,7 @@ class Instance:
         )
         self.log = folder / "broker.log"
         self.script: Optional[Script] = None
-        self.status = state / "key-broker" / "status"
+        self.status = state / "keysteward" / "status"
         self.env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "XDG_STATE_HOME": str(state),
