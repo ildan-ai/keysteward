@@ -2,6 +2,12 @@
 
 All notable changes are recorded here. The format follows Keep a Changelog and the project follows Semantic Versioning.
 
+## [Unreleased]
+
+### Added
+
+- The optional top-level config key `max_proxy_connections` (macOS and Linux) raises the total concurrent proxy connections from the default 8 to at most 16. It is read from the config file alone, is refused on Windows and together with `[limits] connections`, and a connection past the total is refused with `busy` before its body is read and audited as `busy`. The `request` command exits 11 when the broker refuses a request with any code except `not-loaded` and `expired`, which stay at 1. `keysteward status` prints the effective proxy connection total and whether it came from the config or the default, and the daemon log line `limits` names the total.
+
 ## [0.2.0]
 
 This release breaks a 0.1 config on purpose, and a 0.1 config is refused at start with a one-line message that names what to change. Windows is unchanged and does not serve. The release date is the date of the GitHub release for this version.

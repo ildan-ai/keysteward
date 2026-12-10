@@ -313,6 +313,13 @@ def start(version_info: Optional[Sequence[int]] = None) -> int:
         f"{loaded.max_reads_per_service_per_minute} reads a minute per service "
         f"({minute_source}, ceiling {SERVICE_MINUTE_CEILING})"
     )
+    if loaded.proxies:
+        from keysteward.config import PROXY_CONNECTIONS_CEILING
+
+        _say(
+            f"proxy connections: {loaded.limits.connections} at once "
+            f"({loaded.proxy_connections_source}, max {PROXY_CONNECTIONS_CEILING})"
+        )
 
     paths = _paths()
     # A planted variable cannot move these without the operator seeing it here.
@@ -623,6 +630,7 @@ def _status_checks() -> int:
         if not (math.isfinite(beat) and math.isfinite(cap_at)):
             raise ValueError("not a finite time")
         budget = _budget_line(data, services)
+        proxy_line = _proxy_connections_line(data)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         _say("stale: the status file is unreadable")
         _say(HINT)
@@ -642,6 +650,8 @@ def _status_checks() -> int:
         f"fresh: last beat {age}s ago, {left}s to the cap, serving {', '.join(services)}"
     )
     _say(budget)
+    if proxy_line:
+        _say(proxy_line)
     return 0
 
 
@@ -700,6 +710,27 @@ def _budget_line(data: Dict[str, object], services: List[str]) -> str:
     if busy:
         line += f"; per service last minute: {', '.join(busy)}"
     return line + " (as of the last beat)"
+
+
+def _proxy_connections_line(data: Dict[str, object]) -> Optional[str]:
+    """The proxy connections line, or None when the broker did not report one.
+
+    A field of the wrong shape, a count out of range or an unknown source is a
+    file that cannot be trusted and raises ValueError, like the budget fields.
+    """
+    from keysteward.config import PROXY_CONNECTIONS_CEILING
+
+    if "proxy_connections" not in data:
+        return None
+    field = data["proxy_connections"]
+    if not isinstance(field, dict) or set(field) != {"limit", "source"}:
+        raise ValueError("proxy_connections is not a limit and a source")
+    limit = _count(field["limit"], 1, PROXY_CONNECTIONS_CEILING)
+    source = field["source"]
+    if source not in ("default", "config"):
+        raise ValueError("proxy_connections has an unknown source")
+    ceiling = PROXY_CONNECTIONS_CEILING
+    return f"proxy connections: {limit} at once ({source}, max {ceiling})"
 
 
 # ------------------------------ entry points ------------------------------

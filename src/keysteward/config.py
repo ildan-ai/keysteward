@@ -8,7 +8,7 @@ import re
 import shutil
 import sys
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional, Tuple
 
 from keysteward.errors import BrokerError
@@ -44,6 +44,7 @@ CONFIG_KEYS = frozenset(
         "sanctioned",
         "socket",
         "max_hours",
+        "max_proxy_connections",
         "agent_env_markers",
         "interpreters",
         "user_sid",
@@ -71,7 +72,12 @@ WINDOWS_KEY_REFUSALS = {
 }
 # The Windows service returns no key, so these limit nothing there; its own
 # [limits] table bounds the proxy.
-READ_LIMIT_KEYS = (HOUR_KEY, SERVICE_MINUTE_KEY)
+READ_LIMIT_KEYS = (HOUR_KEY, SERVICE_MINUTE_KEY, "max_proxy_connections")
+# The proxy connection ceiling an operator may raise the total concurrent proxy
+# connections to. The server's handler cap MAX_CONCURRENT_HANDLERS is 16, so a
+# higher ceiling could never be reached.
+PROXY_CONNECTIONS_CEILING = 16
+PROXY_CONNECTIONS_KEY = "max_proxy_connections"
 # A sanctioned tool's name reaches the audit line, so it is matched with
 # fullmatch: Python's `$` would let a trailing newline through.
 SANCTIONED_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
@@ -178,6 +184,9 @@ class Config:
     max_reads_per_service_per_minute: int = PER_SERVICE_PER_MINUTE
     # Where each read limit came from: "config" for a key the file sets.
     read_limit_sources: Tuple[str, str] = ("default", "default")
+    # Where the proxy connection ceiling came from: "config" when the file sets
+    # `max_proxy_connections`.
+    proxy_connections_source: str = "default"
 
 
 def _program_data() -> str:
@@ -666,6 +675,7 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
                 f"{name} is for macOS and Linux only; on Windows use [limits]"
             )
     services = _name_list(raw, "services", SERVICE_NAME, MAX_SERVICES)
+    connections_source = "default"
     if on_windows:
         proxies: Dict[str, ProxyService] = _proxies(raw, services)
         limits = _limits(raw)
@@ -675,6 +685,19 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
         if not proxies and "limits" in raw:
             raise BrokerError("limits needs at least one [proxy.<SERVICE>] table")
         limits = _limits(raw)
+        if PROXY_CONNECTIONS_KEY in raw and "connections" in raw.get("limits", {}):
+            raise BrokerError(
+                f"{PROXY_CONNECTIONS_KEY} and [limits] connections both set the "
+                "proxy connection ceiling; set one"
+            )
+        if PROXY_CONNECTIONS_KEY in raw:
+            connections = checked_limit(
+                PROXY_CONNECTIONS_KEY,
+                raw[PROXY_CONNECTIONS_KEY],
+                PROXY_CONNECTIONS_CEILING,
+            )
+            limits = replace(limits, connections=connections)
+            connections_source = "config"
     sanctioned, scopes = _sanctioned_table(raw, services, win)
     agent_programs = _agent_programs(raw) if not on_windows else ()
     markers: Tuple[str, ...] = ()
@@ -739,6 +762,7 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
             "config" if HOUR_KEY in raw else "default",
             "config" if SERVICE_MINUTE_KEY in raw else "default",
         ),
+        proxy_connections_source=connections_source,
         **windows,
     )
 

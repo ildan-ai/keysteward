@@ -66,6 +66,14 @@ services = ["api", "files"]
 
 A get service is for a program that must hold the value, for example one that puts it in a child's environment, or for a target on loopback, which the proxy refuses. `get` for a proxy service is refused with `proxy-only`; `request` for a get service is refused with the reason that it is a get service.
 
+By default the broker makes at most 8 proxy connections at once, and no tool holds more than 4 of them. The optional top-level key `max_proxy_connections` raises the total, from 1 to 16:
+
+```toml
+max_proxy_connections = 12
+```
+
+It is read from the config file alone; no environment variable, request field or command flag can set or raise it. Do not set it together with `[limits] connections`, which lowers the same total: a config that names both is refused. A connection past the total is refused with `busy` before its body is read, the `request` command then exits 11, and nothing is queued; the per-tool cap of 4 and every rate limit are unchanged. `keysteward status` prints the effective value and whether it came from the config or the default.
+
 ## A dedicated vault
 
 Keep the services keysteward reads in one dedicated vault used for nothing else, named with the `vault` config key, because that scopes what keysteward asks the password manager for. This is not vault isolation: the password manager's command line authorization covers the whole account for that terminal session, so a process that runs under that authorization can read any vault the account can read, whatever vault keysteward is configured with.

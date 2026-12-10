@@ -39,7 +39,14 @@ UNREADABLE = "key broker sent an unreadable answer"
 
 
 class RequestError(RuntimeError):
-    """A refusal or a broken answer. The message is one line and never a value."""
+    """A refusal or a broken answer. The message is one line and never a value.
+
+    A refusal by the broker is an exit 11; every other failure stays at 1.
+    """
+
+    def __init__(self, message: str, exit_code: int = 1) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
 
 
 @dataclass
@@ -76,7 +83,7 @@ def _refusal(head: Dict[str, object]) -> RequestError:
         and all(" " <= c <= "~" for c in reason)
         else ""
     )
-    return RequestError(f"key broker refused the request ({code}){extra}")
+    return RequestError(f"key broker refused the request ({code}){extra}", 11)
 
 
 def send(
@@ -260,7 +267,7 @@ def main(argv: List[str], prog: str = "key-broker-request") -> int:
     try:
         parsed = _header_args(argv)
     except RequestError as exc:
-        return _say(str(exc), 1)
+        return _say(str(exc), exc.exit_code)
     if parsed is None:
         return _say(usage, 2)
     service, method, path, headers = parsed
@@ -268,7 +275,7 @@ def main(argv: List[str], prog: str = "key-broker-request") -> int:
     try:
         answer = send(service, method, path, headers, body)
     except RequestError as exc:
-        return _say(str(exc), 1)
+        return _say(str(exc), exc.exit_code)
     try:
         out = sys.stdout.buffer
         out.write((json.dumps(answer.head) + "\n").encode())
@@ -277,7 +284,7 @@ def main(argv: List[str], prog: str = "key-broker-request") -> int:
             out.write(chunk)
             out.flush()
     except RequestError as exc:
-        return _say(str(exc), 1)
+        return _say(str(exc), exc.exit_code)
     except BrokenPipeError:
         return 1
     return 0

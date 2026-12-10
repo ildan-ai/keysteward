@@ -157,7 +157,7 @@ def test_a_refusal_sent_before_the_body_is_read_still_reaches_the_client(
 
     code = client_request.main(GOOD)
     handle.stop()
-    assert code == 1 and out.getvalue() == b""
+    assert code == 11 and out.getvalue() == b""
     assert err.getvalue().decode() == "key broker refused the request (peer-refused)\n"
     assert handle.accepts == 1 and client.START_HINT
 

@@ -78,6 +78,7 @@ WINDOWS_CODES = (
     "upstream-encoding",
     "limit",
     "reflected",
+    "busy",
 )
 END_OF_BODY = struct.pack(">I", 0)
 
@@ -799,15 +800,20 @@ class Slots:
         self._held: Dict[str, int] = {}
         self._lock = threading.Lock()
 
-    def acquire(self, tool: str) -> bool:
+    def try_acquire(self, tool: str) -> Optional[str]:
+        """None when a slot is taken, else why not: "busy" at the total, "limit"
+        when only this tool's cap is hit. The total is judged first, so a full
+        broker is busy even to a tool that is also at its own cap."""
         with self._lock:
-            if (
-                sum(self._held.values()) >= self._total
-                or self._held.get(tool, 0) >= self._per_tool
-            ):
-                return False
+            if sum(self._held.values()) >= self._total:
+                return "busy"
+            if self._held.get(tool, 0) >= self._per_tool:
+                return "limit"
             self._held[tool] = self._held.get(tool, 0) + 1
-            return True
+            return None
+
+    def acquire(self, tool: str) -> bool:
+        return self.try_acquire(tool) is None
 
     def release(self, tool: str) -> None:
         with self._lock:
@@ -957,8 +963,9 @@ class ProxyHandler:
         limits = self._config.limits
         # The slot is taken before the body is read, so one tool cannot hold every
         # handler thread in the body phase; the key is read only just before the send.
-        if not self._slots.acquire(tool):
-            raise Refusal("limit", "upstream slots")
+        reason = self._slots.try_acquire(tool)
+        if reason is not None:
+            raise Refusal(reason, "upstream slots")
         try:
             if not self._rate.admit(header.service):
                 raise Refusal("limit", "request rate")

@@ -131,10 +131,10 @@ def test_the_real_daemon_serves_a_proxy_service_to_a_sanctioned_program(short_di
     assert set(steps) == set(LABELS), done.stdout
     if sys.platform == "darwin":
         code, text = steps["request-proxy"]
-        assert code == "1"
+        assert code == "11"
         assert text.strip() == "key broker refused the request (upstream-unreachable)"
         code, text = steps["request-get"]
-        assert code == "1" and "unknown-service" in text
+        assert code == "11" and "unknown-service" in text
         assert "GAMMA_API_KEY is a get service; ask with get" in text
         assert "proxy" in steps["mode-proxy"][1]
         code, text = steps["get-proxy"]
@@ -142,9 +142,13 @@ def test_the_real_daemon_serves_a_proxy_service_to_a_sanctioned_program(short_di
         code, text = steps["get-get"]
         assert code == "0" and f"{SENTINEL}-GAMMA_API_KEY" in text
     else:
-        for label in ("request-proxy", "request-get", "get-proxy"):
+        for label, expected in (
+            ("request-proxy", "11"),
+            ("request-get", "11"),
+            ("get-proxy", "1"),
+        ):
             code, text = steps[label]
-            assert code == "1" and "peer-refused" in text
+            assert code == expected and "peer-refused" in text
     hidden = f"{SENTINEL}-ALPHA_API_KEY".encode()
     for form in (hidden, base64.b64encode(hidden), hidden.hex().encode()):
         assert form not in (done.stdout + done.stderr + stderr + status_text).encode()
