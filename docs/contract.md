@@ -62,6 +62,14 @@ The error lines are frozen: the text of every stderr line does not change within
 
 The usage text has a second line, `       key-broker-request --mode <SERVICE>`, and the usage text names `keysteward get` or `keysteward request` when it is called by the verb.
 
+## The verb and its position
+
+The verb is the first argument. A command line that puts an option before the verb is a usage error with exit code 2 and runs nothing. The only words allowed in that place are `--help`, `-h` and `--contract-version`, each by itself.
+
+The five stable names (`key-broker-get`, `key-broker-request`, `key-broker-start`, `key-broker-stop` and `key-broker-status`) run the same code as the verbs they name. On macOS and Linux, on every path except `--help` and `-h`, an alias and its verb print the same standard output and standard error and exit with the same code, except that the program name in a usage line is the one the caller typed. Extra arguments to `start`, `stop` and `status` are a usage error in both forms.
+
+On macOS and Linux `keysteward service` is not available. It prints `keysteward: service is available on Windows only` and exits with code 2, whatever follows it.
+
 ## The JSON error format
 
 A caller can ask for one JSON line on stderr instead of the frozen text. Pass `--error-format json` immediately after the verb, before every other argument, as in `keysteward get --error-format json SERVICE` or `keysteward request --error-format json SERVICE METHOD PATH`. The option is leading only: a flag anywhere else is not read as the option, so for `get` it is a usage error, and for `request` an argument that starts with a dash is a usage error as before. Or set the variable `KEYSTEWARD_ERROR_FORMAT=json`. The output is one line of the form:

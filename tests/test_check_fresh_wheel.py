@@ -20,6 +20,7 @@ spec.loader.exec_module(tool)
 
 PROXY_ONLY = tool.PROXY_ONLY
 INSTALL_REFUSED = "key-broker: service install refused: Windows serves nobody until"
+POSIX_SERVICE = "keysteward: service is available on Windows only"
 
 
 @pytest.fixture(autouse=True)
@@ -50,13 +51,17 @@ def fake_venv(
         text = usage.get(name, f"usage: {name}")
         body = f'case "$1" in\n  --help) echo "{text}"; exit 0;;\nesac\n'
         if name == "keysteward":
-            body += 'if [ $# -eq 0 ] || [ "$1" = service -a $# -eq 1 ]; then\n'
+            lone = ' || [ "$1" = service -a $# -eq 1 ]' if windows else ""
+            body += f"if [ $# -eq 0 ]{lone}; then\n"
             body += f'  echo "{text}" >&2; exit 2\nfi\n'
             if windows:
                 body += (
                     f'if [ "$1" = get ]; then echo "{PROXY_ONLY}" >&2; exit 15; fi\n'
                 )
                 body += f'echo "{INSTALL_REFUSED} measured" >&2; exit 1\n'
+            else:
+                body += f'if [ "$1" = service ]; then echo "{POSIX_SERVICE}" >&2; exit 2; fi\n'
+                body += f'case "$1" in -*) echo "{text}" >&2; exit 2;; esac\n'
         if name == "key-broker-get":
             body += f'if [ $# -eq 0 ]; then echo "{text}" >&2; exit 2; fi\n'
             if windows:
@@ -71,6 +76,26 @@ def test_stand_ins_that_refuse_as_written_pass(tmp_path, windows):
     venv = fake_venv(tmp_path, windows)
     assert tool.check(venv, windows) == []
     assert tool.run(["--venv", str(venv)], windows=windows) == 0
+
+
+@pytest.mark.parametrize("verb", ["install", "uninstall"])
+def test_posix_service_verb_that_succeeds_fails_the_check(tmp_path, verb):
+    body = f'if [ "$2" = {verb} ]; then echo done; exit 0; fi\n'
+    body += 'case "$1" in --help) echo "usage: keysteward"; exit 0;; esac\n'
+    body += 'echo "usage: keysteward" >&2; exit 2\n'
+    venv = fake_venv(tmp_path, False, {"keysteward": body})
+    failures = tool.check(venv, False)
+    assert f"keysteward service {verb}: exit 0, wanted 2" in failures
+
+
+def test_posix_option_before_the_verb_that_runs_it_fails_the_check(tmp_path):
+    body = 'case "$1" in --help) echo "usage: keysteward"; exit 0;; esac\n'
+    body += f'if [ "$1" = service ]; then echo "{POSIX_SERVICE}" >&2; exit 2; fi\n'
+    body += 'if [ $# -eq 0 ]; then echo "usage: keysteward" >&2; exit 2; fi\n'
+    body += "exit 0\n"
+    venv = fake_venv(tmp_path, False, {"keysteward": body})
+    failures = tool.check(venv, False)
+    assert any(line.startswith("keysteward --opt status: exit 0") for line in failures)
 
 
 def test_windows_service_install_that_succeeds_fails_the_check(tmp_path):
