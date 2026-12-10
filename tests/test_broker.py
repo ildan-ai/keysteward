@@ -451,7 +451,7 @@ def test_the_client_stderr_carries_no_value_for_each_code(short_dir, code):
     result = run_client(path)
     thread.join()
     listener.close()
-    assert result.returncode == 1
+    assert result.returncode == (12 if code in ("not-loaded", "expired") else 11)
     assert result.stdout == b""
     assert SENTINEL.encode() not in result.stderr
     assert code.encode() in result.stderr
@@ -488,7 +488,7 @@ def test_a_hostile_answer_cannot_put_text_on_the_client_stderr(short_dir):
     result = run_client(path)
     thread.join()
     listener.close()
-    assert result.returncode == 1
+    assert result.returncode == 13
     assert SENTINEL.encode() not in result.stderr
 
 
@@ -504,7 +504,7 @@ def test_with_no_broker_the_client_exits_non_zero_and_prints_the_start_command(
     short_dir,
 ):
     result = run_client(short_dir / "none.sock")
-    assert result.returncode == 1
+    assert result.returncode == 10
     assert result.stdout == b""
     assert b"key-broker-start" in result.stderr
 

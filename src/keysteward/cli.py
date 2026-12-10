@@ -23,6 +23,7 @@ from keysteward.rotating_log import open_log_fd
 HINT = "key broker is not running; start it in a terminal with key-broker-start"
 START_REFUSAL = "refusing: starting the key broker is the operator's act; run it in a plain terminal"
 MIN_PYTHON = (3, 11)
+CONTRACT_VERSION = 1
 MAX_BEAT_AGE = 120
 # How often start looks for the first status beat, and for how long.
 START_POLL_SECONDS = 0.5
@@ -35,7 +36,8 @@ HELP = (
     "  stop    stop the daemon this start recorded\n"
     "  status  report whether the daemon is alive and inside its cap\n"
     "  get     print one secret to a pipe, for a listed program\n"
-    "  request  send one proxied request (body on standard input; --header NAME:VALUE)"
+    "  request  send one proxied request (body on standard input; --header NAME:VALUE)\n"
+    "  --contract-version  print the client contract version"
 )
 LINUX_HELP = (
     "\n  launcher  install or check the launcher that a tool's first line names"
@@ -756,6 +758,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
     if args in (["--help"], ["-h"]):
         _say(usage + "\n" + extended)
+        return 0
+    if args == ["--contract-version"]:
+        _say(str(CONTRACT_VERSION))
         return 0
     verb, rest = args[0], args[1:]
     if verb == "get":

@@ -24,7 +24,7 @@
     "terminal": "refusing to print a key to a terminal",
     "usage": "usage: key-broker-get <SERVICE>"
   },
-  "client_exit_codes": {"ok": 0, "refused": 1, "terminal": 2, "usage": 2},
+  "client_exit_codes": {"ok": 0, "usage": 2, "terminal": 2, "failed": 1, "no-broker": 10, "refused": 11, "no-key": 12, "unreadable": 13, "ended": 14, "unavailable": 15},
   "paths": {
     "socket": "{state}/key-broker/run/broker.sock",
     "config": "{config}/key-broker/config.toml",

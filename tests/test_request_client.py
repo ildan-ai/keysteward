@@ -192,15 +192,19 @@ def test_an_upstream_error_status_still_exits_zero(short_dir, monkeypatch):
         (
             b'{"ok": false, "code": "not-loaded"}\n',
             f"key broker holds no usable key (not-loaded); {client.START_HINT}",
-            1,
+            12,
         ),
         (
             b'{"ok": false, "code": "expired"}\n',
             f"key broker holds no usable key (expired); {client.START_HINT}",
-            1,
+            12,
         ),
-        (b'{"ok": false, "code": "nope"}\n', "key broker sent an unreadable answer", 1),
-        (b"this is not json\n", "key broker sent an unreadable answer", 1),
+        (
+            b'{"ok": false, "code": "nope"}\n',
+            "key broker sent an unreadable answer",
+            13,
+        ),
+        (b"this is not json\n", "key broker sent an unreadable answer", 13),
     ],
 )
 @socket_transport_only
@@ -212,7 +216,7 @@ def test_refusal_lines(short_dir, monkeypatch, answer, expected, code):
 @socket_transport_only
 def test_no_daemon_gives_the_start_hint(short_dir, monkeypatch):
     got = run(GOOD, monkeypatch, short_dir, stub=False)
-    assert got.code == 1 and got.out == b""
+    assert got.code == 10 and got.out == b""
     assert got.err == client.START_HINT + "\n"
 
 
@@ -224,7 +228,7 @@ def test_an_error_result_trailer_is_refused(short_dir, monkeypatch):
         short_dir,
         answer=answer_bytes(chunks=[b"zz"], result="reflected"),
     )
-    assert got.code == 1
+    assert got.code == 14
     assert got.out.startswith(b'{"ok": true') and b"zz" in got.out
     assert got.err.count("\n") == 1 and "reflected" in got.err
 

@@ -25,7 +25,17 @@ from typing import TYPE_CHECKING, List, Mapping, Optional
 
 from keysteward import config
 from keysteward.config import default_socket_path, read_config_file
-from keysteward.errors import BrokerError
+from keysteward.errors import (
+    BrokerError,
+    ClientError,
+    NotRunning,
+    NoUsableKey,
+    Refused,
+    Unavailable,
+    Unreadable,
+    say_failure,
+    split_error_format,
+)
 
 if TYPE_CHECKING:
     from keysteward.client_windows import Answer
@@ -45,6 +55,8 @@ REQUEST_REFUSED = (
 
 TIMEOUT_SECONDS = 8
 START_HINT = "key broker is not running; start it in a terminal with key-broker-start"
+UNREADABLE = "key broker sent an unreadable answer"
+TERMINAL_LINE = "refusing to print a key to a terminal"
 CODES = (
     "unknown-service",
     "not-loaded",
@@ -56,6 +68,19 @@ CODES = (
 )
 # Codes that mean no broker holds a usable key, so the start command helps.
 RESTART_CODES = ("not-loaded", "expired")
+
+__all__ = ["fetch"]
+
+
+def _error_for_code(code: object) -> ClientError:
+    """The typed error for one broker answer code, or an unreadable answer."""
+    if code in RESTART_CODES:
+        return NoUsableKey(
+            f"key broker holds no usable key ({code}); {START_HINT}", str(code)
+        )
+    if isinstance(code, str) and code in CODES:
+        return Refused(f"key broker refused the request ({code})", code)
+    return Unreadable(UNREADABLE)
 
 
 def socket_path() -> str:
@@ -105,19 +130,15 @@ def fetch(service: str) -> str:
                     break
                 data += chunk
     except OSError:
-        raise RuntimeError(START_HINT) from None
+        raise NotRunning(START_HINT) from None
     try:
         reply = json.loads(data)
         if reply.get("ok") is True and isinstance(reply.get("value"), str):
             return str(reply["value"])
         code = reply.get("code")
     except (ValueError, AttributeError):
-        raise RuntimeError("key broker sent an unreadable answer") from None
-    if code not in CODES:
-        raise RuntimeError("key broker sent an unreadable answer")
-    if code in RESTART_CODES:
-        raise RuntimeError(f"key broker holds no usable key ({code}); {START_HINT}")
-    raise RuntimeError(f"key broker refused the request ({code})")
+        raise Unreadable(UNREADABLE) from None
+    raise _error_for_code(code)
 
 
 def request(
@@ -137,26 +158,34 @@ def request(
     and opening it at impersonation level would let a local squatter take the token.
     """
     if config.PLATFORM == "win32":
-        raise RuntimeError(REQUEST_REFUSED)
+        raise Unavailable(REQUEST_REFUSED)
     from keysteward.client_windows import request as send
 
     return send(service, method, path, headers, body, win=win)
 
 
 def main(argv: List[str], prog: str = "key-broker-get") -> int:
+    parsed = split_error_format(argv)
+    if parsed is None:
+        say_failure("usage", 2, f"usage: {prog} <SERVICE>")
+        return 2
+    argv, use_json = parsed
     if len(argv) != 1:
-        print(f"usage: {prog} <SERVICE>", file=sys.stderr)
+        say_failure("usage", 2, f"usage: {prog} <SERVICE>", use_json=use_json)
         return 2
     if config.PLATFORM == "win32":
-        print(PROXY_ONLY, file=sys.stderr)
-        return 1
+        say_failure("unavailable", 15, PROXY_ONLY, use_json=use_json)
+        return 15
     if sys.stdout.isatty():
-        print("refusing to print a key to a terminal", file=sys.stderr)
+        say_failure("terminal", 2, TERMINAL_LINE, use_json=use_json)
         return 2
     try:
         value = fetch(argv[0])
+    except ClientError as exc:
+        say_failure(exc.kind, exc.exit_code, exc.message, exc.code, use_json=use_json)
+        return exc.exit_code
     except RuntimeError as exc:
-        print(str(exc), file=sys.stderr)
+        say_failure("failed", 1, str(exc), use_json=use_json)
         return 1
     sys.stdout.write(value)
     sys.stdout.flush()

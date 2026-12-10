@@ -289,14 +289,14 @@ def test_a_busy_answer_exits_eleven_with_the_frozen_line(short_dir, monkeypatch)
 
 @socket_transport_only
 @pytest.mark.parametrize("code", ["not-loaded", "expired"])
-def test_a_no_usable_key_answer_keeps_exit_one(short_dir, monkeypatch, code):
+def test_a_no_usable_key_answer_exits_twelve(short_dir, monkeypatch, code):
     got = run(
         GOOD,
         monkeypatch,
         short_dir,
         answer=b'{"ok": false, "code": "' + code.encode() + b'"}\n',
     )
-    assert got.code == 1
+    assert got.code == 12
     assert "holds no usable key" in got.err
     assert "refused the request" not in got.err
 
@@ -315,9 +315,9 @@ def test_any_other_refusal_code_exits_eleven(short_dir, monkeypatch, code):
 
 
 @socket_transport_only
-def test_the_not_running_hint_still_exits_one(short_dir, monkeypatch):
+def test_the_not_running_hint_exits_ten(short_dir, monkeypatch):
     got = run(GOOD, monkeypatch, short_dir, stub=False)
-    assert got.code == 1
+    assert got.code == 10
     assert "not running" in got.err
 
 

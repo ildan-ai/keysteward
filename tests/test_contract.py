@@ -167,6 +167,11 @@ def client_run(
     )
 
 
+def client_exit_key(code: str) -> str:
+    """The golden exit-code key for an answer code under the 0.2 contract."""
+    return "no-key" if code in ("not-loaded", "expired") else "refused"
+
+
 @pytest.mark.parametrize(
     ("code", "key"),
     [
@@ -183,7 +188,7 @@ def test_each_client_refusal_line_and_exit_code_is_pinned(short_dir, code, key):
     path = short_dir / "c.sock"
     serve_one(path, GOLDEN["answers"][code].encode())
     result = client_run(path)
-    assert result.returncode == GOLDEN["client_exit_codes"]["refused"]
+    assert result.returncode == GOLDEN["client_exit_codes"][client_exit_key(code)]
     assert result.stderr.decode() == GOLDEN["client_lines"][key] + "\n"
 
 
@@ -192,13 +197,14 @@ def test_an_unreadable_answer_line_is_pinned(short_dir):
     path = short_dir / "c.sock"
     serve_one(path, b"not json\n")
     result = client_run(path)
+    assert result.returncode == GOLDEN["client_exit_codes"]["unreadable"]
     assert result.stderr.decode() == GOLDEN["client_lines"]["unreadable"] + "\n"
 
 
 @socket_transport_only
 def test_the_client_line_with_no_broker_is_pinned(short_dir):
     result = client_run(short_dir / "none.sock")
-    assert result.returncode == 1
+    assert result.returncode == GOLDEN["client_exit_codes"]["no-broker"]
     assert result.stderr.decode() == GOLDEN["client_lines"]["no-broker"] + "\n"
 
 

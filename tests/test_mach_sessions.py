@@ -143,7 +143,7 @@ def test_the_identity_rules_hold_in_each_session(world: Any, mode: str) -> None:
     assert served.returncode == 0
     assert served.stdout == "ok\n"
     refused = run(permissive_client_argv("ALPHA_API_KEY"), instance)
-    assert refused.returncode == 1
+    assert refused.returncode == GOLDEN["client_exit_codes"]["refused"]
     assert refused.stderr == GOLDEN["client_lines"]["peer-refused"] + "\n"
     # The same shape test_mach_identity uses: an unlisted process runs the
     # listed printing program and then asks for itself.
