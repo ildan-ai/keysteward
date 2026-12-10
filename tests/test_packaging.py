@@ -6,6 +6,7 @@ import pty
 import stat
 import subprocess
 import sys
+import tarfile
 import venv
 import zipfile
 from pathlib import Path
@@ -90,6 +91,35 @@ def test_the_wheel_declares_the_six_console_scripts(dist):
         if " = " in line
     )
     assert scripts == STABLE
+
+
+def example_members(names: List[str]) -> List[str]:
+    """Archive members that belong to the examples folder or to an adapter."""
+    markers = ("examples/", "ks_http_adapter", "ks-http-adapter", "ks_exec", "ks-exec")
+    return [name for name in names if any(mark in name for mark in markers)]
+
+
+def test_the_wheel_holds_no_example(dist):
+    with zipfile.ZipFile(dist["wheel"]) as archive:
+        names = archive.namelist()
+    assert names, "the wheel is empty"
+    assert example_members(names) == []
+
+
+def test_the_sdist_holds_no_example(dist):
+    with tarfile.open(dist["sdist"]) as archive:
+        names = archive.getnames()
+    assert any(name.endswith("/pyproject.toml") for name in names)
+    assert example_members(names) == []
+
+
+def test_the_example_scan_sees_an_example():
+    names = [
+        "pkg-1/src/pkg/main.py",
+        "pkg-1/examples/ks-exec/ks_exec.py",
+        "pkg/ks_http_adapter.py",
+    ]
+    assert example_members(names) == names[1:]
 
 
 def runtime_requirements(metadata: str) -> List[str]:
