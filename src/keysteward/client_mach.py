@@ -21,7 +21,7 @@ from keysteward import client, client_request, mach
 from keysteward.errors import BrokerError, ClientError, NotRunning, Unreadable
 from keysteward.proxy import END_OF_BODY
 
-UNREADABLE = "key broker sent an unreadable answer"
+UNREADABLE = "keysteward sent an unreadable answer"
 
 Check = Callable[[Tuple[int, ...]], Optional[str]]
 # An audit token (8 words) -> None when it is the broker, else a reason word.
@@ -253,7 +253,7 @@ def _checked_answer(
             raise Unreadable(UNREADABLE)
         reason = (check or default_check())(token)
         if reason:
-            raise ClientError(f"the answer did not come from the key broker ({reason})")
+            raise ClientError(f"the answer did not come from keysteward ({reason})")
     except BaseException:
         answer.destroy()
         raise

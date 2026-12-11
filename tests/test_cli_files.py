@@ -25,7 +25,7 @@ def test_a_status_file_with_a_non_finite_time_is_stale_not_a_crash(
 ):
     status = short_dir / "status"
     status.write_text(f'{{"beat": {bad}, "cap_at": 9999999999, "services": ["A"]}}')
-    monkeypatch.setenv("KEY_BROKER_STATUS", str(status))
+    monkeypatch.setenv("KEYSTEWARD_STATUS", str(status))
     assert cli.status() == 1
     assert "stale: the status file is unreadable" in capsys.readouterr().out
 
@@ -35,7 +35,7 @@ def test_an_owned_state_folder_with_wider_bits_is_set_to_private(short_dir, mode
     # Checked directly so no start command runs, which would launch a real
     # broker. An owned folder with group or other bits is made private rather
     # than refused; only a foreign owner is refused.
-    folder = short_dir / "state" / "key-broker"
+    folder = short_dir / "state" / "keysteward"
     folder.mkdir(parents=True)
     folder.chmod(mode)
     reason = cli.state_dir_problem(str(folder))
@@ -46,7 +46,7 @@ def test_an_owned_state_folder_with_wider_bits_is_set_to_private(short_dir, mode
 def test_a_foreign_owned_state_folder_is_still_refused(short_dir, monkeypatch):
     # A folder owned by someone else is refused, not chmodded: the owner is the
     # case we cannot fix.
-    folder = short_dir / "state" / "key-broker"
+    folder = short_dir / "state" / "keysteward"
     folder.mkdir(parents=True)
     folder.chmod(0o755)
     foreign_uid = os.stat(folder).st_uid + 1

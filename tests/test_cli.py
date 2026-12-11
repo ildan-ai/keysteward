@@ -59,14 +59,14 @@ def test_a_second_start_refuses_and_asks_for_no_second_approval(short_dir, broke
     assert again.returncode == 1
     assert b"already running" in again.stderr
     # One read of the keys, so one prompt: the daemon announced itself once.
-    log = Path(env["KEY_BROKER_LOG"]).read_text()
+    log = Path(env["KEYSTEWARD_LOG"]).read_text()
     assert log.count("serving STAND-IN values") == 1
 
 
 def test_start_refuses_for_a_marker_the_config_adds(short_dir):
     env = start_env(short_dir, MY_AGENT_MARKER="1")
     tool = write_tool(short_dir)
-    config = Path(env["KEY_BROKER_CONFIG"])
+    config = Path(env["KEYSTEWARD_CONFIG"])
     config.write_text(
         toml_text(
             {
@@ -108,7 +108,7 @@ def test_start_prints_what_it_will_trust_before_it_asks_for_the_approval(broker)
 def test_no_output_of_the_commands_or_the_log_holds_a_value(short_dir, broker):
     env, started = broker
     status = subprocess.run(STATUS_ARGV, capture_output=True, env=env, timeout=60)
-    log = Path(env["KEY_BROKER_LOG"]).read_text()
+    log = Path(env["KEYSTEWARD_LOG"]).read_text()
     for text in (started.stdout, started.stderr, status.stdout, status.stderr):
         assert SENTINEL.encode() not in text
     assert SENTINEL not in log
@@ -118,7 +118,7 @@ def test_no_output_of_the_commands_or_the_log_holds_a_value(short_dir, broker):
 def test_stop_never_signals_a_process_whose_start_time_does_not_match(short_dir):
     """A recycled pid that runs the broker's command line is still not signalled."""
     env = start_env(short_dir)
-    config = env["KEY_BROKER_CONFIG"]
+    config = env["KEYSTEWARD_CONFIG"]
     other = subprocess.Popen(
         [*BROKER_ARGV, "--config", config],
         env=env,
@@ -128,7 +128,7 @@ def test_stop_never_signals_a_process_whose_start_time_does_not_match(short_dir)
     try:
         deadline = time.monotonic() + 20
         while (
-            not Path(env["KEY_BROKER_STATUS"]).exists() and time.monotonic() < deadline
+            not Path(env["KEYSTEWARD_STATUS"]).exists() and time.monotonic() < deadline
         ):
             time.sleep(0.1)
         command = cli._ps(other.pid, "command")
@@ -168,7 +168,7 @@ def test_stop_with_no_pid_file_says_so(short_dir):
     env = start_env(short_dir)
     result = run_in_terminal(STOP_ARGV, capture_output=True, env=env, timeout=60)
     assert result.returncode == 0
-    assert result.stdout == b"no key broker is running\n"
+    assert result.stdout == b"keysteward is not running\n"
 
 
 @pytest.mark.parametrize(
@@ -231,7 +231,7 @@ def test_the_status_command_prints_the_hint_when_nothing_runs(short_dir):
     env = start_env(short_dir)
     result = subprocess.run(STATUS_ARGV, capture_output=True, env=env, timeout=60)
     assert result.returncode == 2
-    assert re.search(rb"key-broker-start", result.stderr)
+    assert re.search(rb"keysteward start", result.stderr)
 
 
 def _record_ps_argv(monkeypatch):

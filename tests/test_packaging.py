@@ -1,4 +1,4 @@
-"""The built wheel: stable names, the consumer layout, and zero runtime dependencies."""
+"""The built wheel: the one command, the consumer layout, and zero runtime dependencies."""
 
 import ast
 import os
@@ -16,19 +16,13 @@ import pytest
 
 from keysteward import errors as kerrors
 from keysteward import trust as ktrust
+from old_names import OLD_SCRIPTS, OLD_VARIABLE_PREFIX
 from test_broker import REPO, SRC
 
 if sys.platform != "win32":
     from ptyrun import run_in_terminal
 
-STABLE = {
-    "keysteward": "keysteward.cli:main",
-    "key-broker-get": "keysteward.client:console_main",
-    "key-broker-start": "keysteward.cli:start_main",
-    "key-broker-stop": "keysteward.cli:stop_main",
-    "key-broker-status": "keysteward.cli:status_main",
-    "key-broker-request": "keysteward.client_request:console_main",
-}
+STABLE = {"keysteward": "keysteward.cli:main"}
 
 
 @pytest.fixture(scope="session")
@@ -83,7 +77,7 @@ def read_metadata(wheel: Path, name: str) -> str:
         return archive.read(member).decode()
 
 
-def test_the_wheel_declares_the_six_console_scripts(dist):
+def test_the_wheel_declares_the_one_console_script(dist):
     text = read_metadata(dist["wheel"], "entry_points.txt")
     scripts = dict(
         line.split(" = ")
@@ -91,6 +85,7 @@ def test_the_wheel_declares_the_six_console_scripts(dist):
         if " = " in line
     )
     assert scripts == STABLE
+    assert not set(scripts) & set(OLD_SCRIPTS)
 
 
 def project_version() -> str:
@@ -229,34 +224,35 @@ def plain_env(tmp: Path) -> Dict[str, str]:
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith("KEY_BROKER") and k not in ("CLAUDECODE", "OPENCODE")
+        if not k.startswith(OLD_VARIABLE_PREFIX) and k not in ("CLAUDECODE", "OPENCODE")
     }
     env.update(XDG_STATE_HOME=str(tmp / "state"), XDG_CONFIG_HOME=str(tmp / "config"))
     return env
 
 
-def test_every_stable_name_runs_from_the_installed_wheel(installed, tmp_path):
+def test_the_one_command_runs_every_verb_from_the_installed_wheel(installed, tmp_path):
     env = plain_env(tmp_path)
-    for name in STABLE:
-        assert (installed / "bin" / name).exists(), name
-    status = run_stable(installed, "key-broker-status", env=env)
-    assert status.returncode == 2 and b"key-broker-start" in status.stderr
+    assert (installed / "bin" / "keysteward").exists()
+    for name in OLD_SCRIPTS:
+        assert not (installed / "bin" / name).exists(), name
+    status = run_stable(installed, "keysteward", "status", env=env)
+    assert status.returncode == 2 and b"keysteward start" in status.stderr
     stop = run_in_terminal(
-        [str(installed / "bin" / "key-broker-stop")],
+        [str(installed / "bin" / "keysteward"), "stop"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=env,
         check=False,
     )
-    assert stop.returncode == 0 and stop.stdout == b"no key broker is running\n"
-    usage = run_stable(installed, "key-broker-get", env=env)
+    assert stop.returncode == 0 and stop.stdout == b"keysteward is not running\n"
+    usage = run_stable(installed, "keysteward", "get", env=env)
     assert (
-        usage.returncode == 2 and usage.stderr == b"usage: key-broker-get <SERVICE>\n"
+        usage.returncode == 2 and usage.stderr == b"usage: keysteward get <SERVICE>\n"
     )
-    request = run_stable(installed, "key-broker-request", env=env)
+    request = run_stable(installed, "keysteward", "request", env=env)
     assert request.returncode == 2
-    verb = run_stable(installed, "keysteward", env=env)
-    assert verb.returncode == 2
+    bare = run_stable(installed, "keysteward", env=env)
+    assert bare.returncode == 2
 
 
 def test_the_installed_client_refuses_to_write_to_a_terminal(installed, tmp_path):
@@ -264,7 +260,8 @@ def test_the_installed_client_refuses_to_write_to_a_terminal(installed, tmp_path
     try:
         result = run_stable(
             installed,
-            "key-broker-get",
+            "keysteward",
+            "get",
             "EXAMPLE_API_KEY",
             env=plain_env(tmp_path),
             stdout=slave,
@@ -279,7 +276,7 @@ def test_the_installed_client_refuses_to_write_to_a_terminal(installed, tmp_path
 def test_the_installed_start_refuses_inside_an_agent_session(installed, tmp_path):
     env = {**plain_env(tmp_path), "CLAUDECODE": "1"}
     result = run_in_terminal(
-        [str(installed / "bin" / "key-broker-start")],
+        [str(installed / "bin" / "keysteward"), "start"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=env,
@@ -322,36 +319,29 @@ def link_layout(installed: Path, home: Path) -> Path:
     bin_dir = home / ".local" / "bin"
     bin_dir.mkdir(parents=True)
     bin_dir.chmod(0o755)
-    for name in (
-        "key-broker-get",
-        "key-broker-start",
-        "key-broker-stop",
-        "key-broker-status",
-    ):
-        (bin_dir / name).symlink_to(installed / "bin" / name)
+    (bin_dir / "keysteward").symlink_to(installed / "bin" / "keysteward")
     return bin_dir
 
 
-def test_the_links_in_the_home_layout_pass_the_consumer_check(installed, tmp_path):
+def test_the_link_in_the_home_layout_passes_the_consumer_check(installed, tmp_path):
     bin_dir = link_layout(installed, tmp_path / "home")
-    for name in ("key-broker-get", "key-broker-start"):
-        real, verdict = consumer_client_check(bin_dir / name)
-        assert verdict == "ok" and real.name == name
+    real, verdict = consumer_client_check(bin_dir / "keysteward")
+    assert verdict == "ok" and real.name == "keysteward"
 
 
 def test_a_group_writable_console_script_is_refused_with_its_reason(
     installed, tmp_path
 ):
     bin_dir = link_layout(installed, tmp_path / "home")
-    script = installed / "bin" / "key-broker-get"
+    script = installed / "bin" / "keysteward"
     original = script.stat().st_mode
     script.chmod(original | stat.S_IWGRP)
     try:
         with pytest.raises(
             kerrors.BrokerError, match="not writable by group or others"
         ) as raised:
-            consumer_client_check(bin_dir / "key-broker-get")
-        assert "key-broker-get" in str(raised.value)
+            consumer_client_check(bin_dir / "keysteward")
+        assert "keysteward" in str(raised.value)
     finally:
         script.chmod(original)
 
@@ -363,7 +353,7 @@ def test_a_group_writable_console_script_is_refused_with_its_reason(
 def test_a_downstream_consumer_check_accepts_the_links(installed, tmp_path):
     bin_dir = link_layout(installed, tmp_path / "home")
     done = subprocess.run(
-        [os.environ["KEYSTEWARD_CONSUMER_CHECK"], str(bin_dir / "key-broker-get")],
+        [os.environ["KEYSTEWARD_CONSUMER_CHECK"], str(bin_dir / "keysteward")],
         capture_output=True,
         text=True,
     )

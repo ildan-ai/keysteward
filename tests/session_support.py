@@ -21,6 +21,7 @@ from typing import Dict, List, Optional, Sequence
 from keysteward import cli
 from keysteward.peer import base as pbase
 from mach_support import PRELUDE
+from old_names import OLD_VARIABLE_PREFIX
 from test_broker import FIVE, SENTINEL, write_config
 
 LABEL_PREFIX = "com.ildan.kstest."
@@ -247,10 +248,10 @@ class Instance:
         self.env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "XDG_STATE_HOME": str(state),
-            "KEY_BROKER_SOCKET": self.path,
-            "KEY_BROKER_LOG": str(self.log),
-            "KEY_BROKER_STATUS": str(self.status),
-            "KEY_BROKER_CONFIG": str(config),
+            "KEYSTEWARD_SOCKET": self.path,
+            "KEYSTEWARD_LOG": str(self.log),
+            "KEYSTEWARD_STATUS": str(self.status),
+            "KEYSTEWARD_CONFIG": str(config),
             "KEYSTEWARD_STAND_IN_VALUE": SENTINEL,
         }
 
@@ -264,9 +265,10 @@ class Instance:
         env = {
             name: value
             for name, value in os.environ.items()
-            if not name.startswith("KEY_BROKER") and not pbase.is_injection_env(name)
+            if not name.startswith(OLD_VARIABLE_PREFIX)
+            and not pbase.is_injection_env(name)
         }
-        env["KEY_BROKER_SOCKET"] = self.path
+        env["KEYSTEWARD_SOCKET"] = self.path
         env["XDG_STATE_HOME"] = str(self.folder / "client-state")
         (self.folder / "client-state").mkdir(exist_ok=True)
         return env

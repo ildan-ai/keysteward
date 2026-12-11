@@ -11,6 +11,7 @@ import pytest
 
 from keysteward import client, client_mach
 from mach_support import permissive_client_argv
+from old_names import OLD_VARIABLE_PREFIX
 from test_broker import SENTINEL, mac_only
 
 pytestmark = [mac_only]
@@ -19,7 +20,7 @@ pytestmark = [mac_only]
 @pytest.fixture
 def instance(short_dir, monkeypatch) -> str:
     path = str(short_dir / "x" / "b.sock")
-    monkeypatch.setenv("KEY_BROKER_SOCKET", path)
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", path)
     return path
 
 
@@ -113,9 +114,9 @@ def test_a_listener_at_the_old_path_is_never_used_when_the_service_is_gone(
         env = {
             name: value
             for name, value in os.environ.items()
-            if not name.startswith("KEY_BROKER")
+            if not name.startswith(OLD_VARIABLE_PREFIX)
         }
-        env["KEY_BROKER_SOCKET"] = instance
+        env["KEYSTEWARD_SOCKET"] = instance
         done = subprocess.run(
             permissive_client_argv("gamma"),
             env=env,

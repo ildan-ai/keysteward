@@ -12,6 +12,8 @@ from typing import List
 
 import pytest
 
+from old_names import OLD_REHEARSAL_VARIABLE, OLD_SCRIPTS
+
 REPO = Path(__file__).resolve().parent.parent
 
 CATEGORY = "A local credential broker"
@@ -144,14 +146,22 @@ def test_no_current_page_installs_the_old_distribution(name):
     assert "pypi.org/project/ildan-keysteward" not in body, name
 
 
-@pytest.mark.parametrize("name", ["README.md", "docs/quickstart.md", "CHANGELOG.md"])
-def test_the_old_rehearsal_selector_is_said_to_be_read_as_a_fallback(name):
-    body = text(name)
-    lines = [ln for ln in body.splitlines() if "KEY_BROKER_STAND_IN_VALUE" in ln]
-    assert lines, f"{name}: the old selector name is not mentioned"
-    for line in lines:
-        assert "read when the new" in line, f"{name}: {line}"
-        assert "ignored" not in line, f"{name}: {line}"
+def project_version() -> str:
+    with (REPO / "pyproject.toml").open("rb") as handle:
+        return str(tomllib.load(handle)["project"]["version"])
+
+
+def test_the_old_rehearsal_selector_is_said_to_be_refused_not_ignored():
+    pages = {
+        "README.md": text("README.md"),
+        "CHANGELOG.md": changelog_section(project_version()),
+    }
+    for name, body in pages.items():
+        lines = [ln for ln in body.splitlines() if OLD_REHEARSAL_VARIABLE in ln]
+        assert lines, f"{name}: the old selector name is not mentioned"
+        for line in lines:
+            assert "refused" in line, f"{name}: {line}"
+            assert "read when the new" not in line, f"{name}: {line}"
 
 
 def test_no_page_says_the_old_project_is_retired_or_archived():
@@ -168,14 +178,30 @@ def test_the_readme_migration_section_says_what_an_old_user_does():
         "new environment",
         "not supported",
         "keysteward check",
-        "KEY_BROKER_",
-        "next major version",
-        "key-broker-start",
         "exit",
     ):
         assert phrase in body, (
             f"README.md: `{phrase}` missing from the migration section"
         )
+
+
+def test_the_readme_moving_from_2x_section_says_what_a_2x_user_does():
+    body = section(text("README.md"), "## Moving from 2.x")
+    for phrase in (
+        "pip install keysteward",
+        "Copy it, do not move it",
+        "keysteward check",
+        "KEYSTEWARD_SOCKET",
+        "paths:",
+        "ignored",
+        "refused",
+        "contract version is now 2",
+    ):
+        assert phrase in body, f"README.md: `{phrase}` missing from Moving from 2.x"
+    # Each of the five old command names is mapped to the verb that replaces it.
+    for old, verb in zip(OLD_SCRIPTS, ("get", "request", "start", "stop", "status")):
+        assert f"`{old}`" in body, old
+        assert f"`keysteward {verb}`" in body, verb
 
 
 def test_the_readme_migration_section_links_the_advisory():
@@ -220,41 +246,44 @@ def test_the_changelog_section_is_for_the_version_in_the_project_file():
     lines = text("CHANGELOG.md").splitlines()
     headings = [ln.strip() for ln in lines if ln.startswith("## [")]
     assert headings[0] == f"## [{version}]"
-    assert headings[1] == "## [0.2.0]"
+    assert headings[1] == "## [2.0.0]"
 
 
 @pytest.mark.parametrize(
     "phrase",
     [
         "keysteward",
-        "ildan-keysteward",
-        "pip install keysteward",
-        "hand-out services or proxy services, never both",
-        "hand_out_max_per_hour",
-        "mode=hand-out",
-        "max_proxy_connections",
-        "now exit with 10",
+        "### Removed",
+        "### Changed",
+        'pip install "keysteward<3"',
+        "no longer installed",
+        "only console script",
+        "no longer read",
         "KEYSTEWARD_SOCKET",
         "KEYSTEWARD_READY_FD",
         "KEYSTEWARD_STAND_IN_VALUE",
-        "first argument",
-        "service install",
-        "keysteward check",
-        "--error-format json",
-        "--contract-version",
+        "refused rather than ignored",
+        "Copy the file",
+        "one `lstat`",
+        "paths:",
+        "contract is version 2",
+        "keysteward --contract-version",
         "docs/contract.md",
-        "examples/",
-        "GHSA-5fw4-9ww2-p9rg",
+        "Moving from 2.x",
         "credential broker",
     ],
 )
-def test_the_changelog_lists_each_breaking_change_of_the_line(phrase):
-    version = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["version"]
-    assert phrase in changelog_section(version), phrase
+def test_the_changelog_lists_each_breaking_change_of_the_release(phrase):
+    assert phrase in changelog_section(project_version()), phrase
 
 
-def test_the_release_version_is_2_0_0_everywhere_it_is_stated():
+@pytest.mark.parametrize("old", OLD_SCRIPTS)
+def test_the_changelog_names_each_removed_command(old):
+    assert f"`{old}`" in changelog_section(project_version())
+
+
+def test_the_release_version_is_3_0_0_everywhere_it_is_stated():
     with (REPO / "pyproject.toml").open("rb") as handle:
         project = tomllib.load(handle)["project"]
-    assert project["version"] == "2.0.0"
+    assert project["version"] == "3.0.0"
     assert project["name"] == "keysteward"

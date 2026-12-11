@@ -19,9 +19,10 @@ import pytest
 from keysteward import cli, client, client_request, family
 from keysteward import config as cfg
 from keysteward.errors import BrokerError, ClientError
+from old_names import OLD_PATH_VARIABLES
 from test_broker import write_config
 
-PREFIX = "key broker config unusable: "
+PREFIX = "keysteward config unusable: "
 
 
 @pytest.fixture
@@ -29,9 +30,10 @@ def world(monkeypatch) -> Iterator[Path]:
     """A short private folder, the Unix transport, and no path variable set."""
     with tempfile.TemporaryDirectory(dir="/tmp") as raw:
         root = Path(raw).resolve()
-        for prefix in ("KEYSTEWARD", "KEY_BROKER"):
-            for label in ("CONFIG", "SOCKET", "LOG", "STATUS"):
-                monkeypatch.delenv(f"{prefix}_{label}", raising=False)
+        for label in ("CONFIG", "SOCKET", "LOG", "STATUS"):
+            monkeypatch.delenv(f"KEYSTEWARD_{label}", raising=False)
+        for name in OLD_PATH_VARIABLES:
+            monkeypatch.delenv(name, raising=False)
         monkeypatch.setenv("XDG_CONFIG_HOME", str(root / "xdg"))
         monkeypatch.setenv("XDG_STATE_HOME", str(root / "state"))
         monkeypatch.setattr(cfg, "PLATFORM", "linux")
@@ -228,8 +230,7 @@ def test_the_windows_client_is_unchanged(monkeypatch):
     monkeypatch.setattr(
         cfg, "read_trusted_config", lambda *a, **k: pytest.fail("the trusted read ran")
     )
-    for prefix in ("KEYSTEWARD", "KEY_BROKER"):
-        monkeypatch.delenv(f"{prefix}_SOCKET", raising=False)
+    monkeypatch.delenv("KEYSTEWARD_SOCKET", raising=False)
     assert client.socket_path() == cfg.default_socket_path()
     assert len(seen) == 1
 

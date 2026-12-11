@@ -1,10 +1,9 @@
-"""The trust rules hold in both families.
+"""The trust rules for the config and for the paths a variable names.
 
-D.1: a config reached through the fallback family passes exactly the trust
-checks the new family's config passes, with the same refusal text. D.3: a path
-named by a variable (socket, log, status) passes a trust check at `start` and at
-`check`, is used exactly as named when trusted, and a refusal happens before any
-file is written.
+D.1: the default config passes the trust checks, and an untrusted one is refused
+with one text. D.3: a path named by a variable (socket, log, status) passes a
+trust check at `start` and at `check`, is used exactly as named when trusted, and
+a refusal happens before any file is written.
 """
 
 import os
@@ -16,10 +15,10 @@ import pytest
 from keysteward import cli, family
 from keysteward import config as cfg
 from keysteward import errors as kerrors
+from old_names import OLD_PATH_VARIABLES
 from test_broker import write_config
 
-# (folder name, family the resolver must report) for each family's default spot.
-FAMILIES = (("key-broker", "old"), ("keysteward", "new"))
+FOLDER = "keysteward"
 
 # (label, the variable that names it) for the three writable named paths.
 LABELS = (
@@ -51,9 +50,10 @@ def clean(short_dir, monkeypatch):
     monkeypatch.setenv("HOME", str(short_dir / "home"))
     for name in ("CLAUDECODE", "OPENCODE"):
         monkeypatch.delenv(name, raising=False)
-    for prefix in ("KEYSTEWARD", "KEY_BROKER"):
-        for label in ("CONFIG", "SOCKET", "LOG", "STATUS"):
-            monkeypatch.delenv(f"{prefix}_{label}", raising=False)
+    for label in ("CONFIG", "SOCKET", "LOG", "STATUS"):
+        monkeypatch.delenv(f"KEYSTEWARD_{label}", raising=False)
+    for name in OLD_PATH_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
     return short_dir
 
 
@@ -96,25 +96,16 @@ def untrusted_default(short_dir, folder_name, kind, monkeypatch):
 
 
 @pytest.mark.parametrize("kind", UNTRUSTED_KINDS)
-def test_each_family_refuses_an_untrusted_config_with_the_same_text(
-    kind, clean, monkeypatch
-):
-    texts = []
-    for folder_name, _ in FAMILIES:
-        chosen = untrusted_default(clean, folder_name, kind, monkeypatch)
-        with pytest.raises(kerrors.BrokerError) as caught:
-            cfg.load_config(chosen)
-        texts.append(str(caught.value))
-    # The refusal is word for word the same once the folder name is aligned.
-    assert texts[0].replace("key-broker", "keysteward") == texts[1]
-    assert "must be owned by this user or root" in texts[0]
+def test_an_untrusted_config_is_refused(kind, clean, monkeypatch):
+    chosen = untrusted_default(clean, FOLDER, kind, monkeypatch)
+    with pytest.raises(kerrors.BrokerError) as caught:
+        cfg.load_config(chosen)
+    assert "must be owned by this user or root" in str(caught.value)
 
 
-@pytest.mark.parametrize(("folder_name", "wanted"), FAMILIES)
-def test_a_good_config_loads_through_the_resolver(folder_name, wanted, clean):
-    plant_default(clean, folder_name)
+def test_a_good_config_loads_through_the_resolver(clean):
+    plant_default(clean, FOLDER)
     found = family.resolve(os.environ)
-    assert found.family == wanted
     assert cfg.load_config(found.config.value).services
 
 
@@ -281,14 +272,13 @@ def test_a_relative_named_path_is_judged_from_the_working_folder(
     assert label in err
 
 
-@pytest.mark.parametrize(("folder_name", "wanted"), FAMILIES)
 @pytest.mark.parametrize("kind", ["open config", "open folder", "other owner"])
-def test_the_check_verb_refuses_an_untrusted_default_config_in_either_family(
-    folder_name, wanted, kind, clean, monkeypatch, capsys
+def test_the_check_verb_refuses_an_untrusted_default_config(
+    kind, clean, monkeypatch, capsys
 ):
-    # No variable is set: the resolver alone finds the config at the family's
-    # default place, and the verb refuses it with the family-independent text.
-    config = plant_default(clean, folder_name)
+    # No variable is set: the resolver alone finds the config at the default
+    # place, and the verb refuses it.
+    config = plant_default(clean, FOLDER)
     folder = config.parent
     if kind == "open config":
         config.chmod(0o666)
@@ -299,7 +289,6 @@ def test_the_check_verb_refuses_an_untrusted_default_config_in_either_family(
     else:
         other_uid(monkeypatch)
         bad = config
-    assert family.resolve(os.environ).family == wanted
     assert cli.main(["check"]) == 1
     out, err = capsys.readouterr()
     assert err == (

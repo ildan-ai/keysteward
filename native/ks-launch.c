@@ -1,5 +1,5 @@
 /*
- * ks-launch: the one native process a key broker trusts to name an interpreter-run tool.
+ * ks-launch: the one native process keysteward trusts to name an interpreter-run tool.
  *
  * A tool's first line is `#!<path to this file>`, so the kernel runs this with the
  * tool's path as argument one; a native tool is named the same way on the command line

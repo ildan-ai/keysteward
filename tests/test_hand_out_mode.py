@@ -191,7 +191,7 @@ def test_no_key_inside_a_program_entry_relaxes_the_rule(short_dir):
         "KEYSTEWARD_ALLOW_MIXED_LISTING",
         "KEYSTEWARD_LISTING_RULE",
         "KEYSTEWARD_STRICT",
-        "KEY_BROKER_ALLOW_MIXED",
+        "KEYSTEWARD_ALLOW_MIXED",
         "ALLOW_MIXED",
     ],
 )
@@ -330,7 +330,6 @@ def test_the_factory_refuses_what_the_config_refuses(value):
 def test_no_variable_or_table_raises_the_ceiling(short_dir, monkeypatch):
     for name in (
         "KEYSTEWARD_HAND_OUT_MAX_PER_HOUR",
-        "KEY_BROKER_HAND_OUT_MAX_PER_HOUR",
         "HAND_OUT_MAX_PER_HOUR",
         "KEYSTEWARD_HAND_OUT_CEILING",
     ):
@@ -756,7 +755,7 @@ def plant_mixed_with(homes_value, programs, **top):
 
 def write_status_file(short_dir, monkeypatch, extra):
     status = short_dir / "status"
-    monkeypatch.setenv("KEY_BROKER_STATUS", str(status))
+    monkeypatch.setenv("KEYSTEWARD_STATUS", str(status))
     base = {
         "beat": time.time(),
         "cap_at": time.time() + 600,

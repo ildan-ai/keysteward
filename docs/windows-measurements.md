@@ -52,7 +52,7 @@ This is the question the design cannot answer on paper: whether the password man
    The config folder must be changeable only by administrators and the system. `service install` secures it and refuses a config a user could have written.
 2. **(operator, elevated)** `keysteward service install`. It checks every folder the service runs from, creates the service under `NT SERVICE\keysteward`, starts it and waits for it to run. Record the output. If the service does not stay running it is removed and the reason is in `C:\ProgramData\keysteward\state\audit.log`.
 3. **(operator)** As `kstest`, in a plain terminal: `keysteward start`. Count the approval prompts the password manager shows, and where they appear.
-   - Pass: exactly one prompt, on the `kstest` desktop, and `start` ends with `key broker is loaded`.
+   - Pass: exactly one prompt, on the `kstest` desktop, and `start` ends with `keysteward is loaded`.
    - Fail: no prompt, the app refuses the connection, or the load fails. **A failure is a stop.** Write the exact refusal into the record. Windows does not serve, and the release holds until a read path passes.
 4. **(driven)** `keysteward status` exits 0 and names the services. Record the number of approvals: it must be one.
 

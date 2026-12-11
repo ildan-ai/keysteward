@@ -141,7 +141,7 @@ def test_a_refusal_sent_before_the_body_is_read_still_reaches_the_client(
 ):
     path = short_dir / "deaf.sock"
     handle = _Deaf(path, b'{"ok": false, "code": "peer-refused"}\n')
-    monkeypatch.setenv("KEY_BROKER_SOCKET", str(path))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(path))
     stdin = SimpleNamespace(
         buffer=io.BytesIO(b"z" * (3 * 1024 * 1024)), isatty=lambda: False
     )
@@ -158,7 +158,7 @@ def test_a_refusal_sent_before_the_body_is_read_still_reaches_the_client(
     code = client_request.main(GOOD)
     handle.stop()
     assert code == 11 and out.getvalue() == b""
-    assert err.getvalue().decode() == "key broker refused the request (peer-refused)\n"
+    assert err.getvalue().decode() == "keysteward refused the request (peer-refused)\n"
     assert handle.accepts == 1 and client.START_HINT
 
 
@@ -170,7 +170,7 @@ def test_a_failed_connect_closes_its_socket(short_dir, monkeypatch):
     from keysteward import client_request
     from keysteward.client_request import RequestError
 
-    monkeypatch.setenv("KEY_BROKER_SOCKET", str(short_dir / "nothing.sock"))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(short_dir / "nothing.sock"))
     gc.collect()
     for _ in range(50):
         with warnings.catch_warnings(record=True) as caught:

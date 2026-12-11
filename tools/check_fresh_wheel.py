@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Run the installed console scripts of a wheel in a fresh environment and check what they say.
+"""Run the installed console script of a wheel in a fresh environment and check what it says.
 
     check_fresh_wheel.py --venv DIR
 
 DIR is a virtual environment that holds only the wheel, made on the machine this runs
-on, with the source tree removed. Every script must answer `--help`, and the package
+on, with the source tree removed. The script must answer `--help`, and the package
 must come from DIR's site-packages. The usage refusals are checked on every platform.
 On Windows the shipped build does not serve, so the installed tool must also refuse
 to hand out a key and refuse to install the service, each with its exit status and
@@ -21,13 +21,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
-SCRIPTS = (
-    "keysteward",
-    "key-broker-get",
-    "key-broker-start",
-    "key-broker-stop",
-    "key-broker-status",
-)
+SCRIPTS = ("keysteward",)
 TIMEOUT_SECONDS = 60
 
 # (arguments, exit status, text stderr must hold, whether stderr must be exactly it)
@@ -48,7 +42,7 @@ def bin_dir(venv: Path, windows: bool) -> Path:
 def common_cases() -> List[Tuple[str, Case]]:
     return [
         ("keysteward", ((), 2, "usage: keysteward", False)),
-        ("key-broker-get", ((), 2, "usage: key-broker-get <SERVICE>", True)),
+        ("keysteward", (("get",), 2, "usage: keysteward get <SERVICE>", True)),
     ]
 
 
@@ -65,14 +59,13 @@ def posix_cases() -> List[Tuple[str, Case]]:
 def windows_cases() -> List[Tuple[str, Case]]:
     """The shipped build does not serve on Windows; each of these must say so."""
     return [
-        ("key-broker-get", (("ALPHA_API_KEY",), 15, PROXY_ONLY, True)),
         ("keysteward", (("get", "ALPHA_API_KEY"), 15, PROXY_ONLY, True)),
         (
             "keysteward",
             (
                 ("service", "install"),
                 1,
-                "key-broker: service install refused: Windows serves nobody",
+                "keysteward: service install refused: Windows serves nobody",
                 False,
             ),
         ),

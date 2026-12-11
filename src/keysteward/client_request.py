@@ -51,7 +51,7 @@ CHUNK_SECONDS = config.IDLE_CEILING + 30
 MAX_BODY = DEFAULT_LIMITS.request_bytes
 MAX_REASON = 200
 
-UNREADABLE = "key broker sent an unreadable answer"
+UNREADABLE = "keysteward sent an unreadable answer"
 
 
 @dataclass
@@ -78,7 +78,7 @@ def _refusal(head: Dict[str, object]) -> ClientError:
         return Unreadable(UNREADABLE)
     if code in ("not-loaded", "expired"):
         return NoUsableKey(
-            f"key broker holds no usable key ({code}); {client.START_HINT}", code
+            f"keysteward holds no usable key ({code}); {client.START_HINT}", code
         )
     reason = head.get("reason")
     extra = (
@@ -88,7 +88,7 @@ def _refusal(head: Dict[str, object]) -> ClientError:
         and all(" " <= c <= "~" for c in reason)
         else ""
     )
-    return Refused(f"key broker refused the request ({code}){extra}", code)
+    return Refused(f"keysteward refused the request ({code}){extra}", code)
 
 
 def send(
@@ -200,7 +200,7 @@ def _chunks(close: Callable[[], None], stream: Stream) -> Iterator[bytes]:
         raise Unreadable(UNREADABLE) from None
     except Refusal as exc:
         raise AnswerEnded(
-            f"key broker ended the answer ({exc.code})", exc.code
+            f"keysteward ended the answer ({exc.code})", exc.code
         ) from None
     except (OSError, TimeoutError):
         raise Unreadable(UNREADABLE) from None
@@ -213,7 +213,7 @@ def _usage(prog: str) -> str:
     return f"{head}\n       {prog} --mode <SERVICE>"
 
 
-USAGE = _usage("key-broker-request")
+USAGE = _usage("keysteward request")
 
 
 def mode(service: str) -> str:
@@ -223,12 +223,12 @@ def mode(service: str) -> str:
     try:
         loaded = config.load_config(config.config_path(None))
     except BrokerError as exc:
-        raise RuntimeError(f"key-broker: {exc}") from None
+        raise RuntimeError(f"keysteward: {exc}") from None
     for names, kind in ((loaded.proxies, "proxy"), (loaded.get_services, "get")):
         if service in names:
             return kind
     raise RuntimeError(
-        f"key-broker: {service} is in neither proxy nor get_services of the config"
+        f"keysteward: {service} is in neither proxy nor get_services of the config"
     )
 
 
@@ -265,7 +265,7 @@ def _header_args(
     return positional[0], positional[1], positional[2], headers
 
 
-def main(argv: List[str], prog: str = "key-broker-request") -> int:
+def main(argv: List[str], prog: str = "keysteward request") -> int:
     split = split_error_format(argv)
     if split is None:
         return _say(_usage(prog), 2)
@@ -312,10 +312,3 @@ def main(argv: List[str], prog: str = "key-broker-request") -> int:
     except BrokenPipeError:
         return 1
     return 0
-
-
-def console_main() -> None:
-    if sys.argv[1:] in (["--help"], ["-h"]):
-        print(_usage("key-broker-request"))
-        sys.exit(0)
-    sys.exit(main(sys.argv[1:]))

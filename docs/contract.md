@@ -4,9 +4,11 @@ This document describes the contract that the keysteward client offers to progra
 
 ## Contract version
 
-Contract version: 1
+Contract version: 2
 
 Within one contract version the surface is additive only. A field, a code or an exit code may be added, and none may be changed or removed. The command `keysteward --contract-version` prints the version.
+
+Version 2 changed on purpose, with the 3.0.0 release, what version 1 held: the text of the lines the tool prints, the usage lines, and the command names (only `keysteward` is installed). It is not additive, so the version went from 1 to 2. The request protocol, the exit codes, the refusal codes, the Python API and the shape of the JSON error did not change; the golden files of the request line, the answers and the Mach framing are byte for byte the ones of version 1, and `tests/golden/contract.json` was regenerated for this version only in the lines of the client and in the removal of the fallback names. A caller that classifies a failure by its exit code or its refusal code needs no change. A caller that reads the text of a line reads the new text; the README section "Moving from 2.x" and the CHANGELOG say what each line was.
 
 ## The request protocol
 
@@ -46,25 +48,25 @@ The error lines are frozen: the text of every stderr line does not change within
 
 | Situation | Line |
 | --- | --- |
-| The broker is not running | `key broker is not running; start it in a terminal with key-broker-start` |
-| No usable key, not-loaded | `key broker holds no usable key (not-loaded); key broker is not running; start it in a terminal with key-broker-start` |
-| No usable key, expired | `key broker holds no usable key (expired); key broker is not running; start it in a terminal with key-broker-start` |
-| Refused, unknown-service | `key broker refused the request (unknown-service)` |
-| Refused, peer-refused | `key broker refused the request (peer-refused)` |
-| Refused, rate-limited | `key broker refused the request (rate-limited)` |
-| Refused, malformed | `key broker refused the request (malformed)` |
-| Refused, busy | `key broker refused the request (busy)` |
-| An unreadable answer | `key broker sent an unreadable answer` |
-| The answer ended early | `key broker ended the answer (<code>)` |
-| A usage error of request | `usage: key-broker-request <SERVICE> <METHOD> <PATH> [--header NAME:VALUE]...` |
+| The broker is not running | `keysteward is not running; start it in a terminal with keysteward start` |
+| No usable key, not-loaded | `keysteward holds no usable key (not-loaded); keysteward is not running; start it in a terminal with keysteward start` |
+| No usable key, expired | `keysteward holds no usable key (expired); keysteward is not running; start it in a terminal with keysteward start` |
+| Refused, unknown-service | `keysteward refused the request (unknown-service)` |
+| Refused, peer-refused | `keysteward refused the request (peer-refused)` |
+| Refused, rate-limited | `keysteward refused the request (rate-limited)` |
+| Refused, malformed | `keysteward refused the request (malformed)` |
+| Refused, busy | `keysteward refused the request (busy)` |
+| An unreadable answer | `keysteward sent an unreadable answer` |
+| The answer ended early | `keysteward ended the answer (<code>)` |
+| A usage error of request | `usage: keysteward request <SERVICE> <METHOD> <PATH> [--header NAME:VALUE]...` |
 | A terminal on stdout | `refusing to print a key to a terminal` |
-| A usage error of `get` | `usage: key-broker-get <SERVICE>` |
+| A usage error of `get` | `usage: keysteward get <SERVICE>` |
 
-The usage text has a second line, `       key-broker-request --mode <SERVICE>`, and the usage text names `keysteward get` or `keysteward request` when it is called by the verb.
+The usage text of `request` has a second line, `       keysteward request --mode <SERVICE>`.
 
 ## The refusal codes `limit` and `busy`
 
-A request past a proxy bound is answered `limit` (a bound of the request, of the rate or of one program) or `busy` (the broker's total of proxy connections is in use), and the client exits with code 11 and prints `key broker refused the request (limit)` or `key broker refused the request (busy)`. A refusal for the total of connections (`busy`) or for one program's number (`limit`) is made before the request body is read. The other `limit` refusals can come later, after the body was read or while the answer streams, and then the answer ends with the code as its result.
+A request past a proxy bound is answered `limit` (a bound of the request, of the rate or of one program) or `busy` (the broker's total of proxy connections is in use), and the client exits with code 11 and prints `keysteward refused the request (limit)` or `keysteward refused the request (busy)`. A refusal for the total of connections (`busy`) or for one program's number (`limit`) is made before the request body is read. The other `limit` refusals can come later, after the body was read or while the answer streams, and then the answer ends with the code as its result.
 
 The broker's audit line for such a request ends with `limit=<bound>`, which says which bound refused it: `broker-connections` (the total), `program-connections` (one program's number), `service-minute`, `hour`, `idle` (a vendor or a client stayed silent past the idle bound), `total-time` (the 15-minute total of one request) or `response-size`. The field holds one of these fixed words and never a value, header or body. It is in the audit line only; the client lines above do not change, and a reader of the audit line ignores a field it does not know.
 
@@ -72,7 +74,7 @@ The broker's audit line for such a request ends with `limit=<bound>`, which says
 
 The verb is the first argument. A command line that puts an option before the verb is a usage error with exit code 2 and runs nothing. The only words allowed in that place are `--help`, `-h` and `--contract-version`, each by itself.
 
-The five stable names (`key-broker-get`, `key-broker-request`, `key-broker-start`, `key-broker-stop` and `key-broker-status`) run the same code as the verbs they name. On macOS and Linux, on every path except `--help` and `-h`, an alias and its verb print the same standard output and standard error and exit with the same code, except that the program name in a usage line is the one the caller typed. Extra arguments to `start`, `stop` and `status` are a usage error in both forms.
+`keysteward` is the only command installed, and each verb is an argument of it: `keysteward get`, `keysteward request`, `keysteward start`, `keysteward stop`, `keysteward status` and `keysteward check`. A word that is not a verb is a usage error with exit code 2. Extra arguments to `start`, `stop` and `status` are a usage error.
 
 On macOS and Linux `keysteward service` is not available. It prints `keysteward: service is available on Windows only` and exits with code 2, whatever follows it.
 

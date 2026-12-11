@@ -96,9 +96,9 @@ class _Terminal:
 
 
 def run(argv, monkeypatch, short_dir, stdin=b"", tty_in=False, answer=b"", stub=True):
-    path = short_dir / "broker.sock"
+    path = short_dir / "ks.sock"
     handle = Stub(path, answer) if stub else None
-    monkeypatch.setenv("KEY_BROKER_SOCKET", str(path))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(path))
     real_stdin = (
         _Terminal()
         if tty_in
@@ -174,37 +174,37 @@ def test_an_upstream_error_status_still_exits_zero(short_dir, monkeypatch):
     [
         (
             b'{"ok": false, "code": "peer-refused"}\n',
-            "key broker refused the request (peer-refused)",
+            "keysteward refused the request (peer-refused)",
             11,
         ),
         (
             b'{"ok": false, "code": "proxy-only"}\n',
-            "key broker refused the request (proxy-only)",
+            "keysteward refused the request (proxy-only)",
             11,
         ),
         (
             b'{"ok": false, "code": "unknown-service", "reason": '
             b'"gamma is a get service; ask with get"}\n',
-            "key broker refused the request (unknown-service): "
+            "keysteward refused the request (unknown-service): "
             "gamma is a get service; ask with get",
             11,
         ),
         (
             b'{"ok": false, "code": "not-loaded"}\n',
-            f"key broker holds no usable key (not-loaded); {client.START_HINT}",
+            f"keysteward holds no usable key (not-loaded); {client.START_HINT}",
             12,
         ),
         (
             b'{"ok": false, "code": "expired"}\n',
-            f"key broker holds no usable key (expired); {client.START_HINT}",
+            f"keysteward holds no usable key (expired); {client.START_HINT}",
             12,
         ),
         (
             b'{"ok": false, "code": "nope"}\n',
-            "key broker sent an unreadable answer",
+            "keysteward sent an unreadable answer",
             13,
         ),
-        (b"this is not json\n", "key broker sent an unreadable answer", 13),
+        (b"this is not json\n", "keysteward sent an unreadable answer", 13),
     ],
 )
 @socket_transport_only
@@ -246,7 +246,7 @@ def test_an_unusable_reason_is_not_echoed(short_dir, monkeypatch, reason):
     head = json.dumps({"ok": False, "code": "peer-refused", "reason": reason})
     got = run(GOOD, monkeypatch, short_dir, answer=head.encode() + b"\n")
     assert got.code == 11 and got.out == b""
-    assert got.err == "key broker refused the request (peer-refused)\n"
+    assert got.err == "keysteward refused the request (peer-refused)\n"
 
 
 def test_the_sentinel_never_appears(short_dir, monkeypatch):

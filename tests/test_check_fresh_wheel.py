@@ -19,7 +19,8 @@ sys.modules["check_fresh_wheel"] = tool
 spec.loader.exec_module(tool)
 
 PROXY_ONLY = tool.PROXY_ONLY
-INSTALL_REFUSED = "key-broker: service install refused: Windows serves nobody until"
+INSTALL_REFUSED = "keysteward: service install refused: Windows serves nobody until"
+GET_USAGE = "usage: keysteward get <SERVICE>"
 POSIX_SERVICE = "keysteward: service is available on Windows only"
 
 
@@ -43,10 +44,7 @@ def fake_venv(
     script(
         scripts / f"python{suffix}", 'echo "/venv/lib/site-packages/keysteward/x.py"\n'
     )
-    usage = {
-        "keysteward": "usage: keysteward {start|stop|status|get <SERVICE>}",
-        "key-broker-get": "usage: key-broker-get <SERVICE>",
-    }
+    usage = {"keysteward": "usage: keysteward {start|stop|status|get <SERVICE>}"}
     for name in tool.SCRIPTS:
         text = usage.get(name, f"usage: {name}")
         body = f'case "$1" in\n  --help) echo "{text}"; exit 0;;\nesac\n'
@@ -54,6 +52,7 @@ def fake_venv(
             lone = ' || [ "$1" = service -a $# -eq 1 ]' if windows else ""
             body += f"if [ $# -eq 0 ]{lone}; then\n"
             body += f'  echo "{text}" >&2; exit 2\nfi\n'
+            body += f'if [ "$1" = get -a $# -eq 1 ]; then echo "{GET_USAGE}" >&2; exit 2; fi\n'
             if windows:
                 body += (
                     f'if [ "$1" = get ]; then echo "{PROXY_ONLY}" >&2; exit 15; fi\n'
@@ -62,10 +61,6 @@ def fake_venv(
             else:
                 body += f'if [ "$1" = service ]; then echo "{POSIX_SERVICE}" >&2; exit 2; fi\n'
                 body += f'case "$1" in -*) echo "{text}" >&2; exit 2;; esac\n'
-        if name == "key-broker-get":
-            body += f'if [ $# -eq 0 ]; then echo "{text}" >&2; exit 2; fi\n'
-            if windows:
-                body += f'echo "{PROXY_ONLY}" >&2; exit 15\n'
         body += "exit 0\n"
         script(scripts / f"{name}{suffix}", (overrides or {}).get(name, body))
     return root
@@ -108,10 +103,15 @@ def test_windows_service_install_that_succeeds_fails_the_check(tmp_path):
 
 
 def test_windows_get_that_prints_a_key_fails_the_check(tmp_path):
-    venv = fake_venv(tmp_path, True, {"key-broker-get": "echo a-key-value\nexit 0\n"})
+    body = 'case "$1" in --help) echo "usage: keysteward"; exit 0;; esac\n'
+    body += 'if [ $# -eq 0 ]; then echo "usage: keysteward" >&2; exit 2; fi\n'
+    body += f'if [ "$1" = get -a $# -eq 1 ]; then echo "{GET_USAGE}" >&2; exit 2; fi\n'
+    body += 'if [ "$1" = get ]; then echo a-key-value; exit 0; fi\n'
+    body += f'echo "{INSTALL_REFUSED} measured" >&2; exit 1\n'
+    venv = fake_venv(tmp_path, True, {"keysteward": body})
     failures = tool.check(venv, True)
     assert any(
-        line.startswith("key-broker-get ALPHA_API_KEY: exit 0") for line in failures
+        line.startswith("keysteward get ALPHA_API_KEY: exit 0") for line in failures
     )
 
 
@@ -132,9 +132,13 @@ def test_a_package_taken_from_a_checkout_fails_the_check(tmp_path):
 
 def test_a_missing_script_fails_the_check(tmp_path):
     venv = fake_venv(tmp_path, False)
-    (tool.bin_dir(venv, False) / "key-broker-stop").unlink()
+    (tool.bin_dir(venv, False) / "keysteward").unlink()
     failures = tool.check(venv, False)
-    assert any("key-broker-stop: not installed" in line for line in failures)
+    assert any("keysteward: not installed" in line for line in failures)
+
+
+def test_the_check_expects_the_one_script_and_no_other():
+    assert tool.SCRIPTS == ("keysteward",)
 
 
 def test_a_missing_environment_is_bad_usage(tmp_path):
@@ -159,8 +163,12 @@ def test_the_expected_windows_get_status_is_the_one_the_package_exits_with():
 
 
 def test_windows_get_that_adds_text_to_the_refusal_fails_the_check(tmp_path):
-    body = f'echo "{PROXY_ONLY} sk-leaked-value" >&2; exit 15\n'
-    venv = fake_venv(tmp_path, True, {"key-broker-get": body})
+    body = 'case "$1" in --help) echo "usage: keysteward"; exit 0;; esac\n'
+    body += 'if [ $# -eq 0 ]; then echo "usage: keysteward" >&2; exit 2; fi\n'
+    body += f'if [ "$1" = get -a $# -eq 1 ]; then echo "{GET_USAGE}" >&2; exit 2; fi\n'
+    body += f'if [ "$1" = get ]; then echo "{PROXY_ONLY} sk-leaked-value" >&2; exit 15; fi\n'
+    body += f'echo "{INSTALL_REFUSED} measured" >&2; exit 1\n'
+    venv = fake_venv(tmp_path, True, {"keysteward": body})
     failures = tool.check(venv, True)
     assert any("is not exactly" in line for line in failures)
 

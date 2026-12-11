@@ -114,6 +114,44 @@ if sys.platform != "win32":
             del base.DEFAULT_INTERPRETER_ROOTS  # type: ignore[attr-defined]
 
 
+@pytest.fixture(autouse=True)
+def no_old_rehearsal_variable():
+    """A rehearsal variable of the previous product name is refused by `start`,
+    `check` and the daemon, so a host that still has one set must not change a test.
+
+    A private context, as for the session checks above, so the test's own patches
+    are not tied to this fixture. A test that sets the variable does so itself.
+    """
+    from old_names import OLD_REHEARSAL_VARIABLE
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.delenv(OLD_REHEARSAL_VARIABLE, raising=False)
+        yield
+
+
+@pytest.fixture
+def xdg(tmp_path, monkeypatch):
+    """Isolated config and state folders and no path variable set.
+
+    Returns the config home and the state home. The variables of the previous
+    product name are cleared too, so a host that still has one set cannot change a
+    test.
+    """
+    from old_names import OLD_PATH_VARIABLES, OLD_READY_VARIABLE
+
+    for label in ("CONFIG", "SOCKET", "STATUS", "LOG"):
+        monkeypatch.delenv(f"KEYSTEWARD_{label}", raising=False)
+    for name in (*OLD_PATH_VARIABLES, OLD_READY_VARIABLE):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("KEYSTEWARD_READY_FD", raising=False)
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("OPENCODE", raising=False)
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    return config_home, tmp_path / "state"
+
+
 def pytest_report_header(config):
     if collect_ignore:
         return f"ignored on Windows (Unix-only): {', '.join(collect_ignore)}"

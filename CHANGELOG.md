@@ -2,6 +2,26 @@
 
 All notable changes are recorded here. The format follows Keep a Changelog and the project follows Semantic Versioning.
 
+## [3.0.0]
+
+This release has one name. It removes, on purpose, every command name, variable, file location and line of text that carried the previous product name, and it raises the client contract to version 2. The key protections, the request protocol, the config keys and the exit codes are unchanged. Read "Removed" and "Changed" before you upgrade. The README section "Moving from 2.x" has the steps and the table of old and new names; stay on 2.0.0 (`pip install "keysteward<3"`) until you have done them. The product is still a local credential broker.
+
+### Removed
+
+- The five old command names `key-broker-get`, `key-broker-request`, `key-broker-start`, `key-broker-stop` and `key-broker-status` are no longer installed. `keysteward` is the only console script; call `keysteward get`, `keysteward request`, `keysteward start`, `keysteward stop` and `keysteward status`. A word that is not a verb is a usage error with exit 2.
+- The variables `KEY_BROKER_SOCKET`, `KEY_BROKER_CONFIG`, `KEY_BROKER_STATUS` and `KEY_BROKER_LOG` are no longer read, and no line mentions them when one is set. Only `KEYSTEWARD_SOCKET`, `KEYSTEWARD_CONFIG`, `KEYSTEWARD_STATUS` and `KEYSTEWARD_LOG` are. When both names are set, the `KEYSTEWARD_` value is used and no note is printed.
+- The old default files are no longer read, written, connected to or removed: the config `~/.config/key-broker/config.toml`, the folder `~/.local/state/key-broker/`, the socket `broker.sock` and the log `key-broker.log`. There is one set of default paths, `~/.config/keysteward/config.toml` and the folder `~/.local/state/keysteward/`, and a 2.x daemon that still runs under the old paths is not found, signalled or stopped; stop it first with its own command.
+- The code that dropped a stale `KEY_BROKER_READY_FD` from the daemon's environment. Nothing read that name; `KEYSTEWARD_READY_FD` is the handshake variable, as in 2.0.0.
+
+### Changed
+
+- The rehearsal variable `KEY_BROKER_STAND_IN_VALUE` is no longer read, and setting it is refused rather than ignored, because ignoring it would read the real password manager in a run that meant a stand-in. `start` and `check` print `keysteward: a rehearsal variable under the previous product name is set; unset it, or use KEYSTEWARD_STAND_IN_VALUE` and exit 1; the daemon and the Windows service refuse the same way before any key is read. Use `KEYSTEWARD_STAND_IN_VALUE`.
+- When the config is missing at the new path and a config exists at the old default path, `start` and `check` stop before any approval and print `keysteward: no config at <path>; a config left under the previous product name is not read. Copy it to that path; see the CHANGELOG entry for 3.0.0` and exit 1. Copy the file; the old one stays, so going back to 2.0.0 still works. `status` and `stop` print one note line in the same case and otherwise behave as before. The old file is only looked for with one `lstat` of the default path; it is never opened, read or trust-checked. With no config at either place the line is the plain `keysteward: no config file at <path>`.
+- Every line the tool prints that said "key broker" or began `key-broker:` now says `keysteward`. The text of the client lines: `keysteward is not running; start it in a terminal with keysteward start`, `keysteward holds no usable key (<code>); ...`, `keysteward refused the request (<code>)`, `keysteward sent an unreadable answer`, `keysteward ended the answer (<code>)`, `keysteward config unusable: <reason>`, `usage: keysteward get <SERVICE>` and `usage: keysteward request <SERVICE> <METHOD> <PATH> [--header NAME:VALUE]...` with the second line `       keysteward request --mode <SERVICE>`. The daemon, the log and the audit lines begin `keysteward:`. The start, stop and status lines say `keysteward is serving`, `keysteward is not running`, `keysteward is already running (pid N); stop it with keysteward stop`, `another keysteward start is running` and the like. The exit codes did not change. `docs/contract.md` has the table.
+- `keysteward status` and `keysteward check` print a `paths:` header instead of the `family:` line, each path under it with where it came from, and `set by KEYSTEWARD_<NAME>` for a path a variable set. The note about two differing names is gone.
+- The client contract is version 2 (`keysteward --contract-version` prints 2), because the text of the lines and the command names changed and a change that is not additive raises the version. The request line, the answers and the Mach framing did not change by a byte, nor did the exit codes, the refusal codes, the Python API or the shape of the JSON error. A caller that classifies by exit code or refusal code needs no change; a caller that reads the text of a line must read the new text.
+- A config that 3.0.0 accepts is also accepted by 2.0.0, because no key was added or changed, so the way back needs no change to the file.
+
 ## [2.0.0]
 
 This is the first release under the project name `keysteward`, and it breaks several things on purpose. Read the first three entries below before you upgrade. The product is a local credential broker; it is named that in the README, the PyPI description and the help text. The client contract starts at version 1 (`docs/contract.md`).

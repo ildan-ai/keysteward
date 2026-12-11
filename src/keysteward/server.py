@@ -167,7 +167,7 @@ class Server:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             os.close(fd)
-            raise BrokerError("another key broker holds this socket") from None
+            raise BrokerError("another keysteward holds this socket") from None
         self._lock_fd = fd
         try:
             self._refuse_if_served()
@@ -210,7 +210,7 @@ class Server:
             return
         finally:
             probe.close()
-        raise BrokerError("another key broker is already serving the socket")
+        raise BrokerError("another keysteward is already serving the socket")
 
     def _release_lock(self) -> None:
         """Close the start lock once, whoever asks: the descriptor is taken under the lock."""
@@ -437,7 +437,7 @@ class Server:
             pass
         except Exception as exc:
             # Never the message: no value can ride in an exception text.
-            self._log(f"key-broker: internal error in a request ({type(exc).__name__})")
+            self._log(f"keysteward: internal error in a request ({type(exc).__name__})")
 
     def _serve_get(self, conn: socket.socket, line: bytes) -> None:
         try:

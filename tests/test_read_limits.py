@@ -164,9 +164,9 @@ def plain_terminal(monkeypatch, short_dir: Path, config: Path) -> None:
     for name in ("CLAUDECODE", "OPENCODE", "KEYSTEWARD_STAND_IN_VALUE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(short_dir / "state"))
-    monkeypatch.setenv("KEY_BROKER_LOG", str(short_dir / "broker.log"))
-    monkeypatch.setenv("KEY_BROKER_STATUS", str(short_dir / "state" / "status"))
-    monkeypatch.setenv("KEY_BROKER_CONFIG", str(config))
+    monkeypatch.setenv("KEYSTEWARD_LOG", str(short_dir / "broker.log"))
+    monkeypatch.setenv("KEYSTEWARD_STATUS", str(short_dir / "state" / "status"))
+    monkeypatch.setenv("KEYSTEWARD_CONFIG", str(config))
     monkeypatch.setattr(cfg, "MEASURED_PLATFORMS", frozenset({"darwin", "linux"}))
 
 
@@ -210,12 +210,12 @@ def test_a_too_large_value_stops_start_and_the_daemon_before_any_backend_call(
     config = write_config(short_dir, **{key: 5000})
     events = start_in_process(monkeypatch, short_dir, config)
     assert cli.start() == 1
-    assert ("err", f"key-broker: {message}") in events
+    assert ("err", f"keysteward: {message}") in events
     assert ("launch",) not in events
     backend = Backend(monkeypatch)
     capsys.readouterr()
     assert daemon.main(["--config", str(config)]) == 2
-    assert capsys.readouterr().err == f"key-broker: {message}\n"
+    assert capsys.readouterr().err == f"keysteward: {message}\n"
     assert backend.calls == []
 
 
@@ -298,7 +298,7 @@ def test_a_bad_key_next_to_a_good_one_yields_no_config_and_no_launch(
     refused_with(path, message)
     events = start_in_process(monkeypatch, short_dir, path)
     assert cli.start() == 1
-    assert ("err", f"key-broker: {message}") in events
+    assert ("err", f"keysteward: {message}") in events
     assert ("launch",) not in events
 
 
@@ -306,9 +306,9 @@ def test_a_bad_key_next_to_a_good_one_yields_no_config_and_no_launch(
 
 
 def test_no_environment_variable_changes_a_limit(short_dir, monkeypatch):
-    monkeypatch.setenv("KEY_BROKER_MAX_READS_PER_HOUR", "1200")
-    monkeypatch.setenv("KEY_BROKER_MAX_READS_CEILING", "5000")
-    monkeypatch.setenv("KEY_BROKER_READ_LIMIT", "5000")
+    monkeypatch.setenv("KEYSTEWARD_MAX_READS_PER_HOUR", "1200")
+    monkeypatch.setenv("KEYSTEWARD_MAX_READS_CEILING", "5000")
+    monkeypatch.setenv("KEYSTEWARD_READ_LIMIT", "5000")
     config = cfg.load_config(str(write_config(short_dir)))
     assert (config.max_reads_per_hour, config.max_reads_per_service_per_minute) == (
         600,
@@ -448,7 +448,7 @@ def serve_in_process(
     """Runs the daemon in this process; `requests` go to its socket, in order."""
     plain_terminal(monkeypatch, short_dir, config)
     sock = str(short_dir / "run" / "b.sock")
-    monkeypatch.setenv("KEY_BROKER_SOCKET", sock)
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", sock)
     monkeypatch.setenv("KEYSTEWARD_STAND_IN_VALUE", "throwaway-nonce")
     answers: List[Dict[str, Any]] = []
 
@@ -736,15 +736,15 @@ def test_start_marks_only_the_key_the_file_sets(short_dir, monkeypatch):
 
 
 DEFAULT_LOG_LINE = (
-    "key-broker: limits reads_per_hour=600 "
+    "keysteward: limits reads_per_hour=600 "
     "reads_per_service_per_minute=12 source=default,default proxy_connections=8"
 )
 CONFIG_LOG_LINE = (
-    "key-broker: limits reads_per_hour=7 "
+    "keysteward: limits reads_per_hour=7 "
     "reads_per_service_per_minute=3 source=config,config proxy_connections=8"
 )
 HOUR_ONLY_LOG_LINE = (
-    "key-broker: limits reads_per_hour=7 "
+    "keysteward: limits reads_per_hour=7 "
     "reads_per_service_per_minute=12 source=config,default proxy_connections=8"
 )
 
@@ -767,7 +767,7 @@ def test_the_daemon_logs_one_limits_line(
     logged = [
         text
         for text in capsys.readouterr().err.splitlines()
-        if text.startswith("key-broker: limits ")
+        if text.startswith("keysteward: limits ")
     ]
     assert logged == [expected]
 
@@ -778,13 +778,13 @@ def test_a_value_of_the_sentinel_kind_reaches_neither_start_nor_the_daemon_log(
     config = raw_config(short_dir, f'{HOUR_KEY} = "{SENTINEL}"')
     events = start_in_process(monkeypatch, short_dir, config)
     assert cli.start() == 1
-    assert ("err", f"key-broker: {HOUR_MESSAGE}") in events
+    assert ("err", f"keysteward: {HOUR_MESSAGE}") in events
     assert SENTINEL not in repr(events)
     Backend(monkeypatch)
     capsys.readouterr()
     assert daemon.main(["--config", str(config)]) == 2
     err = capsys.readouterr().err
-    assert err == f"key-broker: {HOUR_MESSAGE}\n"
+    assert err == f"keysteward: {HOUR_MESSAGE}\n"
     assert SENTINEL not in err
 
 
@@ -808,7 +808,7 @@ def write_status(
     short_dir: Path, monkeypatch, limiter: Optional[kratelimit.RateLimiter]
 ) -> None:
     status = short_dir / "status"
-    monkeypatch.setenv("KEY_BROKER_STATUS", str(status))
+    monkeypatch.setenv("KEYSTEWARD_STATUS", str(status))
 
     def budget() -> Dict[str, Any]:
         assert limiter is not None
@@ -829,14 +829,14 @@ def write_status(
 
 
 def without_launcher_line(text: str) -> List[str]:
-    """`status` adds a launcher line (Linux) and the family block; these tests are
+    """`status` adds a launcher line (Linux) and the paths block; these tests are
     about the budget, so both are left out."""
-    family_block = ("family:", "  config:", "  state:", "  socket:")
-    family_block += ("  log:", "  status:", "  pid:", "  note:")
+    paths_block = ("paths:", "  config:", "  state:", "  socket:")
+    paths_block += ("  log:", "  status:", "  pid:")
     return [
         x
         for x in text.splitlines()
-        if not x.startswith("launcher:") and not x.startswith(family_block)
+        if not x.startswith("launcher:") and not x.startswith(paths_block)
     ]
 
 
@@ -978,7 +978,7 @@ def test_a_hostile_status_file_reads_as_stale_and_prints_nothing_from_it(
     edit(data)
     status = short_dir / "status"
     status.write_text(json.dumps(data))
-    monkeypatch.setenv("KEY_BROKER_STATUS", str(status))
+    monkeypatch.setenv("KEYSTEWARD_STATUS", str(status))
     capsys.readouterr()
     assert cli.status() == 1
     out = capsys.readouterr().out
@@ -991,7 +991,7 @@ def test_a_hostile_status_file_reads_as_stale_and_prints_nothing_from_it(
 def test_an_unmodified_good_file_is_fresh(short_dir, monkeypatch, capsys):
     status = short_dir / "status"
     status.write_text(json.dumps(good_status()))
-    monkeypatch.setenv("KEY_BROKER_STATUS", str(status))
+    monkeypatch.setenv("KEYSTEWARD_STATUS", str(status))
     capsys.readouterr()
     assert cli.status() == 0
     lines = without_launcher_line(capsys.readouterr().out)
@@ -1009,7 +1009,7 @@ def test_a_status_file_with_a_non_finite_number_text_is_stale(
     assert token in text
     status = short_dir / "status"
     status.write_text(text)
-    monkeypatch.setenv("KEY_BROKER_STATUS", str(status))
+    monkeypatch.setenv("KEYSTEWARD_STATUS", str(status))
     capsys.readouterr()
     assert cli.status() == 1
     assert capsys.readouterr().out.splitlines()[0] == (
@@ -1112,7 +1112,7 @@ def test_a_start_status_stop_cycle_leaves_the_config_byte_for_byte(short_dir):
     where.mkdir()
     path = write_config(where, **{HOUR_KEY: 7, MINUTE_KEY: 3})
     before = path.read_bytes()
-    env = start_env(short_dir, KEY_BROKER_CONFIG=str(path))
+    env = start_env(short_dir, KEYSTEWARD_CONFIG=str(path))
     try:
         started = run_in_terminal(START_ARGV, capture_output=True, env=env, timeout=60)
         assert started.returncode == 0, started.stderr
@@ -1121,9 +1121,9 @@ def test_a_start_status_stop_cycle_leaves_the_config_byte_for_byte(short_dir):
         assert "budget: 0 of 7 reads used in the last hour, 7 left" in out
         shown = subprocess.run(STATUS_ARGV, capture_output=True, env=env, timeout=60)
         assert shown.returncode == 0 and b"budget: 0 of 7" in shown.stdout
-        log = Path(env["KEY_BROKER_LOG"]).read_text()
+        log = Path(env["KEYSTEWARD_LOG"]).read_text()
         assert (
-            "key-broker: limits reads_per_hour=7 "
+            "keysteward: limits reads_per_hour=7 "
             "reads_per_service_per_minute=3 source=config,config"
         ) in log
     finally:
@@ -1152,7 +1152,7 @@ def client_error(short_dir: Path, monkeypatch, code: str) -> str:
 
     thread = threading.Thread(target=answer)
     thread.start()
-    monkeypatch.setenv("KEY_BROKER_SOCKET", str(path))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(path))
     try:
         with pytest.raises(RuntimeError) as info:
             client.fetch(FIRST)
@@ -1168,7 +1168,7 @@ def test_a_refusal_prints_the_code_and_never_the_start_hint(
     short_dir, monkeypatch, code
 ):
     text = client_error(short_dir, monkeypatch, code)
-    assert text == f"key broker refused the request ({code})"
+    assert text == f"keysteward refused the request ({code})"
     assert client.START_HINT not in text
     assert "not running" not in text
 
@@ -1177,4 +1177,4 @@ def test_a_refusal_prints_the_code_and_never_the_start_hint(
 @socket_transport_only
 def test_a_missing_key_prints_the_code_and_the_start_hint(short_dir, monkeypatch, code):
     text = client_error(short_dir, monkeypatch, code)
-    assert text == f"key broker holds no usable key ({code}); {client.START_HINT}"
+    assert text == f"keysteward holds no usable key ({code}); {client.START_HINT}"

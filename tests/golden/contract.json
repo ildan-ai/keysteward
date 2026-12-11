@@ -11,18 +11,18 @@
   },
   "codes": ["unknown-service", "not-loaded", "peer-refused", "rate-limited", "expired", "malformed"],
   "max_request_bytes": 512,
-  "start_hint": "key broker is not running; start it in a terminal with key-broker-start",
+  "start_hint": "keysteward is not running; start it in a terminal with keysteward start",
   "client_lines": {
-    "no-broker": "key broker is not running; start it in a terminal with key-broker-start",
-    "not-loaded": "key broker holds no usable key (not-loaded); key broker is not running; start it in a terminal with key-broker-start",
-    "expired": "key broker holds no usable key (expired); key broker is not running; start it in a terminal with key-broker-start",
-    "unknown-service": "key broker refused the request (unknown-service)",
-    "peer-refused": "key broker refused the request (peer-refused)",
-    "rate-limited": "key broker refused the request (rate-limited)",
-    "malformed": "key broker refused the request (malformed)",
-    "unreadable": "key broker sent an unreadable answer",
+    "no-broker": "keysteward is not running; start it in a terminal with keysteward start",
+    "not-loaded": "keysteward holds no usable key (not-loaded); keysteward is not running; start it in a terminal with keysteward start",
+    "expired": "keysteward holds no usable key (expired); keysteward is not running; start it in a terminal with keysteward start",
+    "unknown-service": "keysteward refused the request (unknown-service)",
+    "peer-refused": "keysteward refused the request (peer-refused)",
+    "rate-limited": "keysteward refused the request (rate-limited)",
+    "malformed": "keysteward refused the request (malformed)",
+    "unreadable": "keysteward sent an unreadable answer",
     "terminal": "refusing to print a key to a terminal",
-    "usage": "usage: key-broker-get <SERVICE>"
+    "usage": "usage: keysteward get <SERVICE>"
   },
   "client_exit_codes": {"ok": 0, "usage": 2, "terminal": 2, "failed": 1, "no-broker": 10, "refused": 11, "no-key": 12, "unreadable": 13, "ended": 14, "unavailable": 15},
   "paths": {
@@ -31,13 +31,6 @@
     "status": "{state}/keysteward/status",
     "pid": "{state}/keysteward/pid"
   },
-  "fallback_paths": {
-    "socket": "{state}/key-broker/run/broker.sock",
-    "config": "{config}/key-broker/config.toml",
-    "status": "{state}/key-broker/status",
-    "pid": "{state}/key-broker/pid"
-  },
   "environment": ["KEYSTEWARD_SOCKET", "KEYSTEWARD_CONFIG", "KEYSTEWARD_STATUS", "KEYSTEWARD_LOG"],
-  "environment_fallback": ["KEY_BROKER_SOCKET", "KEY_BROKER_CONFIG", "KEY_BROKER_STATUS", "KEY_BROKER_LOG"],
   "status_exit_codes": {"fresh": 0, "stale": 1, "none": 2}
 }

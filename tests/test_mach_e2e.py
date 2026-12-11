@@ -23,6 +23,7 @@ from mach_support import (
     RawClient,
     permissive_client_argv,
 )
+from old_names import OLD_VARIABLE_PREFIX
 from test_broker import SENTINEL
 from test_unix_proxy import ToolVerifier
 
@@ -51,7 +52,7 @@ REQUESTS = {
 @pytest.fixture
 def instance(short_dir, monkeypatch):
     path = str(short_dir / "x" / "b.sock")
-    monkeypatch.setenv("KEY_BROKER_SOCKET", path)
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", path)
     return path
 
 
@@ -129,8 +130,8 @@ def run_client(
     service: str, socket_path: str, extra: Any
 ) -> subprocess.CompletedProcess:
     env = (
-        {k: v for k, v in os.environ.items() if not k.startswith("KEY_BROKER")}
-        | {"KEY_BROKER_SOCKET": socket_path}
+        {k: v for k, v in os.environ.items() if not k.startswith(OLD_VARIABLE_PREFIX)}
+        | {"KEYSTEWARD_SOCKET": socket_path}
         | extra
     )
     return subprocess.run(

@@ -436,9 +436,9 @@ def test_user_sid_is_refused_elsewhere_with_its_reason(tmp_path, monkeypatch, pl
 def test_windows_paths_default_under_program_data(monkeypatch):
     monkeypatch.setattr(cfg, "PLATFORM", "win32")
     monkeypatch.setenv("ProgramData", "C:\\ProgramData")
-    monkeypatch.delenv("KEY_BROKER_CONFIG", raising=False)
-    monkeypatch.delenv("KEY_BROKER_STATUS", raising=False)
-    monkeypatch.delenv("KEY_BROKER_SOCKET", raising=False)
+    monkeypatch.delenv("KEYSTEWARD_CONFIG", raising=False)
+    monkeypatch.delenv("KEYSTEWARD_STATUS", raising=False)
+    monkeypatch.delenv("KEYSTEWARD_SOCKET", raising=False)
     assert cfg.config_path(None) == "C:\\ProgramData\\keysteward\\config.toml"
     assert cfg.state_dir() == "C:\\ProgramData\\keysteward\\state"
     assert cfg.status_path() == "C:\\ProgramData\\keysteward\\state\\status"

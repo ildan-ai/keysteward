@@ -65,14 +65,14 @@ def error_case(kind, verb="get"):
         "failed": errors.ClientError("generic failure"),
         "not-running": errors.NotRunning(client.START_HINT),
         "refused": errors.Refused(
-            "key broker refused the request (peer-refused)", "peer-refused"
+            "keysteward refused the request (peer-refused)", "peer-refused"
         ),
         "no-usable-key": errors.NoUsableKey(
             GOLDEN["client_lines"]["not-loaded"], "not-loaded"
         ),
-        "unreadable": errors.Unreadable("key broker sent an unreadable answer"),
+        "unreadable": errors.Unreadable("keysteward sent an unreadable answer"),
         "answer-ended": errors.AnswerEnded(
-            "key broker ended the answer (reflected)", "reflected"
+            "keysteward ended the answer (reflected)", "reflected"
         ),
         "unavailable": errors.Unavailable(unavailable),
     }
@@ -183,7 +183,7 @@ def test_request_is_the_send_function_under_the_contract_name():
 def test_fetch_with_no_broker_raises_not_running_with_the_start_hint(
     short_dir, monkeypatch
 ):
-    monkeypatch.setenv("KEY_BROKER_SOCKET", str(short_dir / "none.sock"))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(short_dir / "none.sock"))
     with pytest.raises(errors.NotRunning) as caught:
         client.fetch(SERVICE)
     assert str(caught.value) == client.START_HINT
@@ -198,7 +198,7 @@ REFUSAL_CODES = ("unknown-service", "peer-refused", "rate-limited", "malformed")
 def test_fetch_raises_refused_with_the_broker_code(short_dir, monkeypatch, code):
     path = short_dir / "c.sock"
     serve_one(path, GOLDEN["answers"][code].encode())
-    monkeypatch.setenv("KEY_BROKER_SOCKET", str(path))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(path))
     with pytest.raises(errors.Refused) as caught:
         client.fetch(SERVICE)
     assert caught.value.code == code
@@ -211,7 +211,7 @@ def test_fetch_raises_refused_with_the_broker_code(short_dir, monkeypatch, code)
 def test_fetch_raises_no_usable_key_with_the_code(short_dir, monkeypatch, code):
     path = short_dir / "c.sock"
     serve_one(path, GOLDEN["answers"][code].encode())
-    monkeypatch.setenv("KEY_BROKER_SOCKET", str(path))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(path))
     with pytest.raises(errors.NoUsableKey) as caught:
         client.fetch(SERVICE)
     assert caught.value.code == code
@@ -228,7 +228,7 @@ def test_fetch_raises_no_usable_key_with_the_code(short_dir, monkeypatch, code):
 def test_fetch_raises_unreadable(short_dir, monkeypatch, answer):
     path = short_dir / "c.sock"
     serve_one(path, answer)
-    monkeypatch.setenv("KEY_BROKER_SOCKET", str(path))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(path))
     with pytest.raises(errors.Unreadable) as caught:
         client.fetch(SERVICE)
     assert caught.value.code is None
@@ -238,7 +238,7 @@ def test_fetch_raises_unreadable(short_dir, monkeypatch, answer):
 
 @socket_transport_only
 def test_request_with_no_broker_raises_not_running(short_dir, monkeypatch):
-    monkeypatch.setenv("KEY_BROKER_SOCKET", str(short_dir / "none.sock"))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(short_dir / "none.sock"))
     with pytest.raises(errors.NotRunning) as caught:
         client_request.request(SERVICE, "GET", "/x")
     assert str(caught.value) == client.START_HINT
@@ -248,9 +248,9 @@ def test_request_with_no_broker_raises_not_running(short_dir, monkeypatch):
 @socket_transport_only
 @pytest.mark.parametrize("code", REFUSAL_CODES)
 def test_request_raises_refused_with_the_broker_code(short_dir, monkeypatch, code):
-    path = short_dir / "broker.sock"
+    path = short_dir / "ks.sock"
     handle = Stub(path, GOLDEN["answers"][code].encode())
-    monkeypatch.setenv("KEY_BROKER_SOCKET", str(path))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(path))
     try:
         with pytest.raises(errors.Refused) as caught:
             client_request.request(SERVICE, "GET", "/x")
@@ -263,9 +263,9 @@ def test_request_raises_refused_with_the_broker_code(short_dir, monkeypatch, cod
 @socket_transport_only
 @pytest.mark.parametrize("code", ["not-loaded", "expired"])
 def test_request_raises_no_usable_key(short_dir, monkeypatch, code):
-    path = short_dir / "broker.sock"
+    path = short_dir / "ks.sock"
     handle = Stub(path, GOLDEN["answers"][code].encode())
-    monkeypatch.setenv("KEY_BROKER_SOCKET", str(path))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(path))
     try:
         with pytest.raises(errors.NoUsableKey) as caught:
             client_request.request(SERVICE, "GET", "/x")
@@ -282,9 +282,9 @@ def test_request_raises_no_usable_key(short_dir, monkeypatch, code):
     ids=["not-json", "unknown-code"],
 )
 def test_request_raises_unreadable(short_dir, monkeypatch, answer):
-    path = short_dir / "broker.sock"
+    path = short_dir / "ks.sock"
     handle = Stub(path, answer)
-    monkeypatch.setenv("KEY_BROKER_SOCKET", str(path))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(path))
     try:
         with pytest.raises(errors.Unreadable) as caught:
             client_request.request(SERVICE, "GET", "/x")
@@ -295,9 +295,9 @@ def test_request_raises_unreadable(short_dir, monkeypatch, answer):
 
 @socket_transport_only
 def test_an_answer_ended_in_an_error_raises_answer_ended(short_dir, monkeypatch):
-    path = short_dir / "broker.sock"
+    path = short_dir / "ks.sock"
     handle = Stub(path, answer_bytes(chunks=[b"ab"], result="reflected"))
-    monkeypatch.setenv("KEY_BROKER_SOCKET", str(path))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(path))
     try:
         answer = client_request.request(SERVICE, "POST", "/x")
         with pytest.raises(errors.AnswerEnded) as caught:
@@ -305,7 +305,7 @@ def test_an_answer_ended_in_an_error_raises_answer_ended(short_dir, monkeypatch)
     finally:
         handle.stop()
     assert caught.value.code == "reflected"
-    assert caught.value.message == "key broker ended the answer (reflected)"
+    assert caught.value.message == "keysteward ended the answer (reflected)"
     assert caught.value.exit_code == 14
 
 
@@ -549,7 +549,7 @@ def test_a_served_sentinel_never_reaches_stderr_in_text_or_json(
     for n, argv in enumerate(([SERVICE], ["--error-format=json", SERVICE])):
         path = short_dir / f"c{n}.sock"
         serve_one(path, answer)
-        monkeypatch.setenv("KEY_BROKER_SOCKET", str(path))
+        monkeypatch.setenv("KEYSTEWARD_SOCKET", str(path))
         code = client.main(argv)
         err = capsys.readouterr().err
         assert code == 13 and SENTINEL not in err
@@ -579,9 +579,9 @@ def test_the_request_success_path_is_unchanged(short_dir, monkeypatch):
 # --------------------------- f. the contract version -------------------------
 
 
-def test_the_contract_version_flag_prints_one(monkeypatch, capsys):
+def test_the_contract_version_flag_prints_two(monkeypatch, capsys):
     assert cli.main(["--contract-version"]) == 0
-    assert capsys.readouterr().out == "1\n"
+    assert capsys.readouterr().out == "2\n"
 
 
 def test_the_contract_version_flag_takes_no_argument(capsys):
@@ -594,7 +594,7 @@ def test_the_contract_version_flag_takes_no_argument(capsys):
 def test_the_contract_document_names_the_version_codes_names_and_kinds():
     path = Path(__file__).resolve().parent.parent / "docs" / "contract.md"
     text = path.read_text()
-    assert "Contract version: 1" in text
+    assert "Contract version: 2" in text
     for code in (10, 11, 12, 13, 14, 15):
         assert str(code) in text
     for module in (client, client_request, errors):
@@ -693,7 +693,7 @@ def test_a_json_error_line_survives_quotes_and_a_backslash(short_dir, monkeypatc
         "refused",
         "peer-refused",
         11,
-        f"key broker refused the request (peer-refused): {reason}",
+        f"keysteward refused the request (peer-refused): {reason}",
     )
 
 
@@ -702,7 +702,7 @@ def test_a_busy_refusal_exits_eleven_in_text_and_json(short_dir, monkeypatch):
     answer = b'{"ok": false, "code": "busy"}\n'
     got = run(GOOD, monkeypatch, short_dir, stdin=b"x", answer=answer)
     assert got.code == 11 and got.out == b""
-    assert got.err == "key broker refused the request (busy)\n"
+    assert got.err == "keysteward refused the request (busy)\n"
     got = run(
         ["--error-format", "json"] + GOOD,
         monkeypatch,
@@ -716,5 +716,5 @@ def test_a_busy_refusal_exits_eleven_in_text_and_json(short_dir, monkeypatch):
         "refused",
         "busy",
         11,
-        "key broker refused the request (busy)",
+        "keysteward refused the request (busy)",
     )

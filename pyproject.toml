@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "keysteward"
-version = "2.0.0"
+version = "3.0.0"
 description = "A local credential broker for named secrets: it serves them only to sanctioned tools."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -35,11 +35,6 @@ Issues = "https://github.com/ildan-ai/keysteward/issues"
 
 [project.scripts]
 keysteward = "keysteward.cli:main"
-key-broker-get = "keysteward.client:console_main"
-key-broker-start = "keysteward.cli:start_main"
-key-broker-stop = "keysteward.cli:stop_main"
-key-broker-status = "keysteward.cli:status_main"
-key-broker-request = "keysteward.client_request:console_main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

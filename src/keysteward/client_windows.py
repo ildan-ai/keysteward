@@ -35,8 +35,8 @@ CHUNK_SECONDS = DEFAULT_LIMITS.idle_seconds + 30
 # A load waits for a person to approve a prompt.
 LOAD_SECONDS = 330.0
 # The service takes load and stop only from the installed `keysteward` entry, so the
-# hints name it and not the key-broker-* names, which it refuses.
-START_HINT = "key broker is not running; start it in a terminal with keysteward start"
+# hints name it.
+START_HINT = "keysteward is not running; start it in a terminal with keysteward start"
 LOAD_HINT = "load it in a terminal with keysteward start"
 
 
@@ -80,19 +80,19 @@ def _read_head(stream: Stream, first_byte: float) -> Dict[str, object]:
             stream.read_line(MAX_HEADER_LINE, HEADER_SECONDS, first_byte)
         )
     except Malformed as exc:
-        raise RequestError(f"key broker sent an unreadable answer: {exc}") from None
+        raise RequestError(f"keysteward sent an unreadable answer: {exc}") from None
     if head.get("ok") is not True:
         code = head.get("code")
         if code not in WINDOWS_CODES:
-            raise RequestError("key broker sent an unreadable answer")
+            raise RequestError("keysteward sent an unreadable answer")
         reason = head.get("reason")
         extra = f": {reason}" if isinstance(reason, str) else ""
         if code in ("not-loaded", "expired"):
             raise RequestError(
-                f"key broker holds no usable key ({code}){extra}; {LOAD_HINT}",
+                f"keysteward holds no usable key ({code}){extra}; {LOAD_HINT}",
                 str(code),
             )
-        raise RequestError(f"key broker refused the request ({code}){extra}", str(code))
+        raise RequestError(f"keysteward refused the request ({code}){extra}", str(code))
     return head
 
 
@@ -147,7 +147,7 @@ def request(
             or not 100 <= status <= 599
             or not isinstance(answered, dict)
         ):
-            raise RequestError("key broker sent an unreadable answer")
+            raise RequestError("keysteward sent an unreadable answer")
     except BaseException:
         pipe.close()
         raise
@@ -162,10 +162,10 @@ def _body(pipe: PipeClient, stream: Stream) -> Iterator[bytes]:
             stream, DEFAULT_LIMITS.response_bytes, CHUNK_SECONDS
         )
     except Malformed as exc:
-        raise RequestError(f"key broker sent an unreadable answer: {exc}") from None
+        raise RequestError(f"keysteward sent an unreadable answer: {exc}") from None
     except Refusal as exc:
         raise RequestError(
-            f"key broker ended the answer ({exc.code})", exc.code
+            f"keysteward ended the answer ({exc.code})", exc.code
         ) from None
     finally:
         pipe.close()

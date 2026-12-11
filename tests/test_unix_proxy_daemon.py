@@ -104,17 +104,17 @@ def test_the_real_daemon_serves_a_proxy_service_to_a_sanctioned_program(short_di
     tool = short_dir / "my-llm-cli"
     tool.write_text(f"#!{sys.executable} -I\n" + TOOL_BODY)
     tool.chmod(0o755)
-    env["KEY_BROKER_CONFIG"] = str(config)
+    env["KEYSTEWARD_CONFIG"] = str(config)
     env.pop("PYTHONPATH", None)
     daemon = subprocess.Popen(
-        # The argument vector start gives the daemon; the config rides in KEY_BROKER_CONFIG.
+        # The argument vector start gives the daemon; the config rides in KEYSTEWARD_CONFIG.
         BROKER_ARGV,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=env,
     )
     try:
-        status = Path(env["KEY_BROKER_STATUS"])
+        status = Path(env["KEYSTEWARD_STATUS"])
         deadline = time.monotonic() + 30.0
         while time.monotonic() < deadline and not status.exists():
             time.sleep(0.1)
@@ -139,7 +139,7 @@ def test_the_real_daemon_serves_a_proxy_service_to_a_sanctioned_program(short_di
     if sys.platform == "darwin":
         code, text = steps["request-proxy"]
         assert code == "11"
-        assert text.strip() == "key broker refused the request (upstream-unreachable)"
+        assert text.strip() == "keysteward refused the request (upstream-unreachable)"
         # The running tool lists the proxy service only, so a hand-out service
         # is outside its scope and the broker refuses it as the scope refusal.
         code, text = steps["request-get"]

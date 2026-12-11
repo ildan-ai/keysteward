@@ -172,7 +172,7 @@ def test_the_comparison_table_holds_the_five_new_rows_in_order():
 
 def test_the_readme_names_the_request_command_and_the_proxy():
     body = text("README.md")
-    for word in ("keysteward request", "key-broker-request", "proxy"):
+    for word in ("keysteward request", "proxy"):
         assert word in body, f"README.md: `{word}` missing"
     commands = [
         ln for ln in body.splitlines() if ln.startswith("| `keysteward request`")

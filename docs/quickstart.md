@@ -11,7 +11,7 @@ python3 -m venv ~/.local/share/keysteward/venv
 
 Python 3.11 or later. The package has no runtime dependencies. If you have the old `ildan-keysteward` project, do not install this over it: create a new environment (see "Moving from ildan-keysteward" in the README).
 
-Put the command names where your tools expect them. The command `keysteward` and the five old command names (`key-broker-get`, `key-broker-start`, `key-broker-stop`, `key-broker-status`, `key-broker-request`, which stay as aliases through the 2.x line) are console scripts in the environment's `bin` folder. Link the ones you need into a folder on your `PATH`, for example `~/.local/bin`. The folder and the links must not be writable by group or others, because a consumer that runs the client checks every ancestor.
+Put the command where your tools expect it. `keysteward` is the only console script, and it is in the environment's `bin` folder. Link it into a folder on your `PATH`, for example `~/.local/bin`. The folder and the links must not be writable by group or others, because a consumer that runs the client checks every ancestor.
 
 ### On Linux: the launcher
 
@@ -37,7 +37,7 @@ The interpreter must also be one the broker trusts: either a path you list in `i
 
 ## 2. Write a config
 
-The default path is `~/.config/keysteward/config.toml`. Override it with `KEYSTEWARD_CONFIG`. If that file does not exist and `~/.config/key-broker/config.toml` does, the old names are used (see "Files and variables"); copy the config to the new path to leave them. The file must be owned by you, and the file and every parent folder must be owned by you or root and not writable by group or others.
+The default path is `~/.config/keysteward/config.toml`. Override it with `KEYSTEWARD_CONFIG`. If you ran 2.x and your config is still under its old folder, copy it to the new path; `start` and `check` stop and say so while the new path is missing (see "Files and variables"). The file must be owned by you, and the file and every parent folder must be owned by you or root and not writable by group or others.
 
 ```toml
 # The secrets to serve. Each is one item in your vault, named exactly like the
@@ -146,9 +146,9 @@ keysteward status
 keysteward stop
 ```
 
-`start` prints the listed programs and their paths, the limits in force, and the socket, log and status paths it will use (and, on macOS, the Mach service name). Each path carries its source: `default`, `config`, or `set by KEYSTEWARD_SOCKET` (or `KEYSTEWARD_LOG`, `KEYSTEWARD_STATUS`, or the old `KEY_BROKER_` names) when a variable in your shell moved it. If a path is not where you expect, stop before you approve. It then starts the daemon in its own session so closing the terminal does not stop it. It prints `serving STAND-IN values` in the log. `status` prints a `fresh:` line and a `budget:` line (reads used in the last hour and, per service, in the last minute, as of the last beat) and exits 0 when fresh, 1 when stale, 2 when nothing is running; on 1 and 2 it prints the start hint. Once the log has rotated, `status` also prints a `log:` line with the number of rotated files and the bytes they and the active file hold, and a `warning:` line when that total passes 1 GiB.
+`start` prints the listed programs and their paths, the limits in force, and the socket, log and status paths it will use (and, on macOS, the Mach service name). Each path carries its source: `default`, `config`, or `set by KEYSTEWARD_SOCKET` (or `KEYSTEWARD_LOG`, `KEYSTEWARD_STATUS`) when a variable in your shell moved it. If a path is not where you expect, stop before you approve. It then starts the daemon in its own session so closing the terminal does not stop it. It prints `serving STAND-IN values` in the log. `status` prints a `fresh:` line and a `budget:` line (reads used in the last hour and, per service, in the last minute, as of the last beat) and exits 0 when fresh, 1 when stale, 2 when nothing is running; on 1 and 2 it prints the start hint. Once the log has rotated, `status` also prints a `log:` line with the number of rotated files and the bytes they and the active file hold, and a `warning:` line when that total passes 1 GiB.
 
-The log rotates by size. When the next line would take the active file past 10 MiB, the daemon renames it to a numbered sibling (`keysteward.log.000001`, then `.000002`, and so on; `key-broker.log.000001` when the old names are in force) and opens a new file with the same mode, and the first line of the new file names the file that holds the lines before it. Every line is kept: the broker never deletes or compresses a rotated file. Removing old ones once you have read them is your act. On Windows the service does the same to `audit.log` in the state folder.
+The log rotates by size. When the next line would take the active file past 10 MiB, the daemon renames it to a numbered sibling (`keysteward.log.000001`, then `.000002`, and so on) and opens a new file with the same mode, and the first line of the new file names the file that holds the lines before it. Every line is kept: the broker never deletes or compresses a rotated file. Removing old ones once you have read them is your act. On Windows the service does the same to `audit.log` in the state folder.
 
 ## 4. A real run
 
@@ -165,7 +165,7 @@ echo -n '{"text":"hi"}' | keysteward request EXAMPLE_API_KEY POST /v1/messages \
   --header Content-Type:application/json
 ```
 
-The request client exits 0 when the daemon answered, whatever the upstream status, and with a code from 10 to 15 on a failure (see [the contract](contract.md)). The old console script `key-broker-request` runs the same code. `key-broker-request --mode EXAMPLE_API_KEY` prints `proxy` or `get` for the service, read from the config, and talks to no daemon.
+The request client exits 0 when the daemon answered, whatever the upstream status, and with a code from 10 to 15 on a failure (see [the contract](contract.md)). `keysteward request --mode EXAMPLE_API_KEY` prints `proxy` or `get` for the service, read from the config, and talks to no daemon.
 
 A get service hands the key to the listed program. The get client writes the value to stdout with no newline and refuses to write to a terminal:
 
@@ -173,9 +173,9 @@ A get service hands the key to the listed program. The get client writes the val
 keysteward get EXAMPLE_TOOL_KEY | my-batcher --key-from-stdin
 ```
 
-The old console script `key-broker-get EXAMPLE_TOOL_KEY` does the same. `get` on a proxy service is refused as `proxy-only`: the daemon makes that call. `request` on a get service is refused with its reason, which names the service as a get service and says to ask with `get`.
+`get` on a proxy service is refused as `proxy-only`: the daemon makes that call. `request` on a get service is refused with its reason, which names the service as a get service and says to ask with `get`.
 
-A process that is not on the list gets `peer-refused`. A service the program is not listed for gets `peer-refused` too, and the broker's log line ends with `why=scope`. A name that is not configured gets `unknown-service`. After the cap, every request gets `expired`. A request past a read limit gets `rate-limited`; the log line for it ends with `limit=hour` or `limit=service-minute`, and the client prints `key broker refused the request (rate-limited)` with no start hint.
+A process that is not on the list gets `peer-refused`. A service the program is not listed for gets `peer-refused` too, and the broker's log line ends with `why=scope`. A name that is not configured gets `unknown-service`. After the cap, every request gets `expired`. A request past a read limit gets `rate-limited`; the log line for it ends with `limit=hour` or `limit=service-minute`, and the client prints `keysteward refused the request (rate-limited)` with no start hint.
 
 ## 5. Stop
 
@@ -193,14 +193,13 @@ Stop signals only the process the pid file names, and only after checking that i
 | `KEYSTEWARD_SOCKET` | `~/.local/state/keysteward/run/keysteward.sock` | The socket on Linux; the instance on macOS, where it names the service, the lock and the log folder and no socket file is made. The client reads this first, then the config's `socket` field. |
 | `KEYSTEWARD_STATUS` | `~/.local/state/keysteward/status` | The status file the daemon rewrites every 30 seconds. |
 | `KEYSTEWARD_LOG` | `~/Library/Logs/keysteward.log` on macOS, else `keysteward.log` under the state folder | The daemon log, rotated by size into numbered siblings. It never holds a value. |
-| `KEY_BROKER_CONFIG`, `KEY_BROKER_SOCKET`, `KEY_BROKER_STATUS`, `KEY_BROKER_LOG` | none | The old names of the four variables above. Each is read when its new name is unset; if both are set and differ, the new name is used and `status` and `check` say so. They end with the next major version. |
-| `KEYSTEWARD_STAND_IN_VALUE` | unset | Rehearsal mode. Set but empty is an error. The old name `KEY_BROKER_STAND_IN_VALUE` is read when the new name is unset, and ends with the next major version. If the new name is set but empty, `start` fails; it never falls back to the old name or to the password manager. |
+| `KEYSTEWARD_STAND_IN_VALUE` | unset | Rehearsal mode. Set but empty is an error: `start` fails, and it never falls back to the password manager. A rehearsal variable under the previous product name is refused while it is set, so a rehearsal never reads a real key by accident; the README section "Moving from 2.x" names it. |
 
 The `XDG_CONFIG_HOME` and `XDG_STATE_HOME` variables move the defaults.
 
-**The old file names.** Before this version the files lived under `key-broker` (`~/.config/key-broker/config.toml`, `~/.local/state/key-broker/`, the socket `broker.sock`, the log `key-broker.log`). The new names are used if the new config file exists or if neither config exists. The old names are used, as one family, only if the old config exists and the new one does not: config, state folder, socket, log, status and pid file all come from the old folders, never a mix. A file read through the old names passes exactly the checks a new one passes. A variable that names one path moves that path only. The family is read from the files each time, so copy the config to the new path only while the broker is stopped: a broker started on the old names and a client run after the copy would look at different sockets. This version never writes, moves or deletes the old config. A path you name with a variable is used exactly as named, and `start` refuses it when its folder or any folder above it is writable by others or owned by someone else, or when the path is a link.
+**One set of files.** Every default path carries the project name, and nothing else is read. A variable that names one path moves that path only, and a variable of the previous product name is ignored. A path you name with a variable is used exactly as named, and `start` refuses it when its folder or any folder above it is writable by others or owned by someone else, or when the path is a link. If you ran 2.x, copy its config to the new path while the 2.x daemon is stopped; the README section "Moving from 2.x" has the steps. Nothing here reads, writes, moves or deletes the old config: `start` and `check` look at the old default path only to tell you where to copy it, and `status` and `stop` print a one-line note in the same case.
 
-`keysteward status` and `keysteward check` print `family: new` or `family: old` and each path with where it came from. `keysteward check` reads and validates the config, prints what `start` would print before the approval and the paths in force, and warns when the old `ildan-keysteward` package sits in the same environment. It never contacts the daemon, reads a key or writes a file. Run it in a plain terminal.
+`keysteward status` and `keysteward check` print a `paths:` header and each path with where it came from. `keysteward check` reads and validates the config, prints what `start` would print before the approval and the paths in force, and warns when the old `ildan-keysteward` package sits in the same environment. It never contacts the daemon, reads a key or writes a file. Run it in a plain terminal.
 
 ## If a request is refused
 

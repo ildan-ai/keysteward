@@ -6,7 +6,7 @@ Docs: [PyPI](https://pypi.org/project/keysteward/) | [Quickstart](./docs/quickst
 
 **A local credential broker.** keysteward is a small local daemon that holds named secrets in memory and serves them only to programs you listed. By default it makes the call for the program (proxy mode), so the program never holds the key, and for a service you put in `get_services` it hands the key to the program. It reads the secrets from your password manager once, after one approval, keeps them in process memory only, and stops itself at an hour cap. The first backend is 1Password.
 
-Status: 2.0.0. macOS and Linux serve; Windows does not serve in this release. Linux needs kernel 6.5 or later; an older kernel is refused with `why=kernel` and the version it runs. This release is the first under the project name `keysteward` and changes names, exit codes and one config rule on purpose; the section "Moving from ildan-keysteward" below and [the CHANGELOG](CHANGELOG.md) list what changed. The Linux layer was measured on a real Ubuntu 24.04 machine (`docs/linux-measurement-record.md`). It needs Yama `ptrace_scope` 2 and an `op` that is root-owned under root-owned folders, as 1Password's Ubuntu package installs it; a machine that does not match is refused with its reason. On Linux every listed program, a native executable included, is matched only when it was started through a small native launcher (a Python tool names it on its first line, a native program is run as `ks-launch /path/to/program`; see the quickstart); a pure wheel has no launcher and serves nobody on Linux.
+Status: 3.0.0. macOS and Linux serve; Windows does not serve in this release. Linux needs kernel 6.5 or later; an older kernel is refused with `why=kernel` and the version it runs. This release has one name: it removes the old command names, variables, file locations and error text on purpose, and the section "Moving from 2.x" below and [the CHANGELOG](CHANGELOG.md) list what changed. The Linux layer was measured on a real Ubuntu 24.04 machine (`docs/linux-measurement-record.md`). It needs Yama `ptrace_scope` 2 and an `op` that is root-owned under root-owned folders, as 1Password's Ubuntu package installs it; a machine that does not match is refused with its reason. On Linux every listed program, a native executable included, is matched only when it was started through a small native launcher (a Python tool names it on its first line, a native program is run as `ks-launch /path/to/program`; see the quickstart); a pure wheel has no launcher and serves nobody on Linux.
 
 ## Why it exists
 
@@ -138,20 +138,38 @@ The command (`keysteward`), the import package, the repository and the service n
 
 One environment holds one of the two projects, never both. They share files and console scripts. Installing `keysteward` over `ildan-keysteward` in the same environment is not supported. Create a new environment. `keysteward check` warns when it finds a leftover `ildan-keysteward` in its own environment.
 
-The five old command names work as aliases through the whole 2.x line. They end with the next major version: `key-broker-get`, `key-broker-start`, `key-broker-stop`, `key-broker-status`, `key-broker-request`. The text of every error line the client prints is unchanged, including the words "key broker" and the hint that names `key-broker-start`.
+The files and variables carry the project name, and the old command names, variables and file locations are gone; see "Moving from 2.x" below for the full list.
 
-The files and variables now carry the project name. The old config at `~/.config/key-broker/config.toml` and the `key-broker` folders are used only when the old config exists and the new one does not. Each of the old variables `KEY_BROKER_CONFIG`, `KEY_BROKER_SOCKET`, `KEY_BROKER_STATUS`, `KEY_BROKER_LOG` and `KEY_BROKER_STAND_IN_VALUE` is read when the new name is unset, whichever config is in use. Both end with the next major version. To move the config, stop the daemon and copy the config to the new path.
-
-Breaking changes that need action:
+Breaking changes of the 2.0 release that needed action:
 
 - On macOS and Linux, `get` and `request` exit with a code from 10 to 15 on a failure, instead of 1. A caller that tests for exactly 1 must change. Windows serves nobody in this release and keeps its own codes.
 - A listed program may list hand-out services or proxy services, never both. `keysteward check` reports this before `start` does.
 - The verb must be the first argument.
-- The rehearsal variable is now `KEYSTEWARD_STAND_IN_VALUE`. The old name `KEY_BROKER_STAND_IN_VALUE` is read when the new one is unset, and ends with the next major version.
 
 The security advisory for 0.1.0 stays with the old project: [GHSA-5fw4-9ww2-p9rg](https://github.com/ildan-ai/keysteward/security/advisories/GHSA-5fw4-9ww2-p9rg). It affected 0.1.0 only. Version 0.2.0 fixed it.
 
 Every change appears in [the CHANGELOG](CHANGELOG.md).
+
+## Moving from 2.x
+
+Version 3.0.0 has one name. Everything that carried the previous product name is gone and nothing falls back to it. The request protocol, the config keys and the exit codes are unchanged, so a config that 3.0.0 accepts is also accepted by 2.0.0, and going back needs no change to it. The contract version is now 2, because the text of the lines the tool prints changed; see [the contract](docs/contract.md).
+
+| In 2.x | In 3.0.0 |
+| --- | --- |
+| The commands `key-broker-get`, `key-broker-request`, `key-broker-start`, `key-broker-stop` and `key-broker-status` | `keysteward get`, `keysteward request`, `keysteward start`, `keysteward stop` and `keysteward status`. `keysteward` is the only command installed. |
+| The variables `KEY_BROKER_SOCKET`, `KEY_BROKER_CONFIG`, `KEY_BROKER_STATUS` and `KEY_BROKER_LOG` | `KEYSTEWARD_SOCKET`, `KEYSTEWARD_CONFIG`, `KEYSTEWARD_STATUS` and `KEYSTEWARD_LOG`. The old names are ignored. |
+| The rehearsal variable `KEY_BROKER_STAND_IN_VALUE` | `KEYSTEWARD_STAND_IN_VALUE`. The old name is refused, not ignored: `start`, `check` and the daemon stop before any key is read while it is set. |
+| The config `~/.config/key-broker/config.toml`, the folder `~/.local/state/key-broker/`, the socket `broker.sock` and the log `key-broker.log` | `~/.config/keysteward/config.toml`, `~/.local/state/keysteward/`, `keysteward.sock` and `keysteward.log`. The old paths are never read. |
+| Lines that begin `key-broker:` or say "key broker" | The same lines with `keysteward`, for example `keysteward is not running; start it in a terminal with keysteward start`. |
+| `family: new` in the output of `status` and `check` | A `paths:` header, with each path under it and `set by KEYSTEWARD_<NAME>` for a path a variable set. |
+
+To move from 2.x:
+
+1. Stop the 2.x daemon with its own command. 3.0.0 does not find a daemon that runs under the old paths.
+2. Install 3.0.0 in a new environment: `pip install keysteward`.
+3. Copy the config to `~/.config/keysteward/config.toml`. Copy it, do not move it: the old file stays where it is, so going back to 2.0.0 still works. If the new config is missing and the old one is there, `start` and `check` stop and tell you the path to copy to.
+4. Rename any `KEY_BROKER_*` variable in your shell or scripts to its `KEYSTEWARD_*` name, and change any script that called a `key-broker-*` command to `keysteward <verb>`.
+5. Run `keysteward check`, then `keysteward start`.
 
 ## Commands
 
@@ -163,7 +181,7 @@ Every change appears in [the CHANGELOG](CHANGELOG.md).
 | `keysteward get NAME` | Print one secret to a pipe, for a listed program. |
 | `keysteward request` | Ask the daemon to make the call for a proxy service: `keysteward request SERVICE METHOD PATH [--header NAME:VALUE]...`, with the body on standard input; it prints the answer header line, then the body, and exits 0 when the daemon answered, whatever the upstream status, and exits with a code from 10 to 15 on a failure; see [the contract](docs/contract.md). |
 
-Five stable names run the same code with the same output and exit codes (only `--help` differs: it prints one usage line), so existing installs keep working: `key-broker-start`, `key-broker-stop`, `key-broker-status`, `key-broker-get` and `key-broker-request`. `key-broker-request --mode SERVICE` prints `proxy` or `get` for that service, read from the config alone, and talks to no daemon. The files and variables now carry the project name (`keysteward.sock`, the `keysteward` folders, the `KEYSTEWARD_*` variables). The old names (`broker.sock`, the `key-broker` folders, the `KEY_BROKER_*` variables) are read as one fallback family when only the old config exists, and end with the next major version; the quickstart has the rule. `keysteward check` validates the config offline and prints the paths in force and where each came from.
+`keysteward` is the only command installed, and the verb is always its first argument. `keysteward request --mode SERVICE` prints `proxy` or `get` for that service, read from the config alone, and talks to no daemon. The files and variables carry the project name (`keysteward.sock`, the `keysteward` folders, the `KEYSTEWARD_*` variables). `keysteward check` validates the config offline and prints the paths in force and where each came from.
 
 ## Exit codes and the contract
 

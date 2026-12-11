@@ -24,7 +24,7 @@ HEADERS = [("Content-Type", "application/octet-stream")]
 @pytest.fixture
 def instance(short_dir, monkeypatch):
     path = str(short_dir / "x" / "b.sock")
-    monkeypatch.setenv("KEY_BROKER_SOCKET", path)
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", path)
     return path
 
 
@@ -115,7 +115,7 @@ def test_a_client_that_stops_reading_is_dropped_and_the_slot_returns(
 
 CHILD = """
 import json, os
-os.environ["KEY_BROKER_SOCKET"] = sys.argv[2]
+os.environ["KEYSTEWARD_SOCKET"] = sys.argv[2]
 from keysteward import client_mach
 line = json.dumps({
     "v": 2, "op": "request", "service": "alpha", "method": "POST",

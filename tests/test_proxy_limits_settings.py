@@ -102,7 +102,6 @@ def test_the_hand_out_key_is_ignored_from_an_environment_variable(
 ):
     for name in (
         "KEYSTEWARD_HAND_OUT_MAX_PER_HOUR",
-        "KEY_BROKER_HAND_OUT_MAX_PER_HOUR",
         "HAND_OUT_MAX_PER_HOUR",
     ):
         monkeypatch.setenv(name, "1200")
@@ -248,7 +247,6 @@ def test_the_per_program_number_is_ignored_from_an_environment_variable(
 ):
     for name in (
         "KEYSTEWARD_MAX_PROXY_CONNECTIONS_PER_PROGRAM",
-        "KEY_BROKER_MAX_PROXY_CONNECTIONS_PER_PROGRAM",
         "KEYSTEWARD_PER_TOOL_CONNECTIONS",
     ):
         monkeypatch.setenv(name, "16")
@@ -365,7 +363,7 @@ def test_the_start_summary_shows_both_numbers_and_the_one_program_note(
 def write_status(short_dir, monkeypatch, data):
     status = short_dir / "status"
     status.write_text(json.dumps(data))
-    monkeypatch.setenv("KEY_BROKER_STATUS", str(status))
+    monkeypatch.setenv("KEYSTEWARD_STATUS", str(status))
 
 
 def test_status_prints_the_per_program_number_and_the_idle_bound(
@@ -772,7 +770,6 @@ def test_the_limits_table_alone_still_only_lowers_the_idle_bound(short_dir):
 def test_the_idle_key_is_ignored_from_an_environment_variable(short_dir, monkeypatch):
     for name in (
         "KEYSTEWARD_PROXY_IDLE_SECONDS",
-        "KEY_BROKER_PROXY_IDLE_SECONDS",
         "KEYSTEWARD_IDLE_SECONDS",
     ):
         monkeypatch.setenv(name, "900")

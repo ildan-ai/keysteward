@@ -162,7 +162,7 @@ def write_tool(folder: Path, name: str, launcher: Path, body: str) -> Path:
 ASK = """\
 import json, os, socket
 conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-conn.connect(os.environ["KEY_BROKER_SOCKET"])
+conn.connect(os.environ["KEYSTEWARD_SOCKET"])
 conn.sendall(json.dumps({"v": 1, "service": "ALPHA_API_KEY"}).encode() + b"\\n")
 print(json.loads(conn.recv(4096)).get("code", "ok"))
 """
@@ -239,7 +239,7 @@ NATIVE_ASK_C = r"""
 #include <unistd.h>
 
 int main(void) {
-    const char *path = getenv("KEY_BROKER_SOCKET");
+    const char *path = getenv("KEYSTEWARD_SOCKET");
     struct sockaddr_un address = {.sun_family = AF_UNIX};
     char reply[4096] = "";
     const char request[] = "{\"v\": 1, \"service\": \"ALPHA_API_KEY\"}\n";
@@ -918,7 +918,7 @@ def test_a_symlink_flipped_after_launch_runs_the_genuine_file_and_is_refused(
     shutil.move(gated, live.tool)
     ready, go = short_dir / "ready", short_dir / "go"
     env = {k: v for k, v in os.environ.items() if not pbase.is_injection_env(k)}
-    env["KEY_BROKER_SOCKET"] = live.rig.path
+    env["KEYSTEWARD_SOCKET"] = live.rig.path
     child = subprocess.Popen(
         [str(link), str(ready), str(go)], stdout=subprocess.PIPE, env=env
     )

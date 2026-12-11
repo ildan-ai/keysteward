@@ -58,7 +58,7 @@ def _start(win: Optional[Win32]) -> int:
     try:
         loaded = cfg.load_config(cfg.config_path(None), machine)
     except BrokerError as exc:
-        cli._say(f"key-broker: {exc}", err=True)
+        cli._say(f"keysteward: {exc}", err=True)
         return 1
     if cli._in_agent_session(loaded.agent_env_markers):
         cli._say(cli.START_REFUSAL, err=True)
@@ -74,14 +74,14 @@ def _start(win: Optional[Win32]) -> int:
     except RequestError as exc:
         cli._say(str(exc), err=True)
         return 1
-    cli._say(f"key broker is {answer.get('state')}; you can close this terminal")
+    cli._say(f"keysteward is {answer.get('state')}; you can close this terminal")
     return 0
 
 
 def _stop(win: Optional[Win32]) -> int:
     if cli._in_agent_session():
         cli._say(
-            "refusing: stopping the key broker cuts key access for every tool; "
+            "refusing: stopping keysteward cuts key access for every tool; "
             "the operator runs it",
             err=True,
         )
@@ -181,7 +181,7 @@ def _service(args: Sequence[str], win: Optional[Win32]) -> int:
             cli._say(USAGE, err=True)
             return 2
     except (BrokerError, OSError) as exc:
-        cli._say(f"key-broker: {exc}", err=True)
+        cli._say(f"keysteward: {exc}", err=True)
         return 1
     for note in notes:
         cli._say(note)

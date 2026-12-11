@@ -861,7 +861,7 @@ def refuse_in_agent_session(
     """Starting the broker is the operator's act, in a plain terminal."""
     markers: List[str] = [*BUILTIN_AGENT_MARKERS, *extra_markers]
     if any(environ.get(name) for name in markers):
-        raise BrokerError("refusing: starting the key broker is the operator's act")
+        raise BrokerError("refusing: starting keysteward is the operator's act")
 
 
 def refuse_key_in_environment(

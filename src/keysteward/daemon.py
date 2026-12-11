@@ -88,9 +88,9 @@ _sink: Optional[RotatingLog] = None
 
 def _log(line: str) -> None:
     if _sink is not None:
-        _sink(f"key-broker: {line}")
+        _sink(f"keysteward: {line}")
     else:
-        print(f"key-broker: {line}", file=sys.stderr, flush=True)
+        print(f"keysteward: {line}", file=sys.stderr, flush=True)
 
 
 def _own_log() -> Optional[RotatingLog]:

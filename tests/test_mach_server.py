@@ -479,7 +479,7 @@ def test_a_second_server_on_the_same_instance_path_is_refused_by_the_lock(
         )
         with pytest.raises(BrokerError) as raised:
             second.acquire()
-        assert "another key broker holds this socket" in str(raised.value)
+        assert "another keysteward holds this socket" in str(raised.value)
     finally:
         kernel.destroy_port(held)
 
