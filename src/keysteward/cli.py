@@ -1,8 +1,7 @@
-"""`keysteward start | stop | status | get`, and the four stable command names.
+"""`keysteward start | stop | status | check | get | request`: the one command.
 
-The stable names `key-broker-start`, `key-broker-stop`, `key-broker-status` and
-`key-broker-get` run the same code as the subcommands and behave as the scripts
-they replace: same output, same exit codes.
+The verb is always the first argument. Nothing else is installed: there is one
+console script, `keysteward`.
 """
 
 from __future__ import annotations
@@ -24,14 +23,27 @@ if TYPE_CHECKING:
     from keysteward.config import Config
     from keysteward.family import Choice, Resolution
 
-HINT = "key broker is not running; start it in a terminal with key-broker-start"
+HINT = "keysteward is not running; start it in a terminal with keysteward start"
 LEFTOVER_WARNING = (
     "warning: the old ildan-keysteward distribution is installed in this "
     "environment; create a new environment for the new one"
 )
-START_REFUSAL = "refusing: starting the key broker is the operator's act; run it in a plain terminal"
+START_REFUSAL = (
+    "refusing: starting keysteward is the operator's act; run it in a plain terminal"
+)
+# What `start` and `check` print when only a config of an earlier release exists.
+# The line names the path the new release reads and the one thing to do.
+PREVIOUS_CONFIG_LINE = (
+    "keysteward: no config at {path}; a config left under the previous product "
+    "name is not read. Copy it to that path; see the CHANGELOG entry for 3.0.0"
+)
+# What `status` and `stop` print in the same case: a note, never a refusal.
+PREVIOUS_CONFIG_NOTE = (
+    "a config under the previous product name exists and is not read; "
+    "see the CHANGELOG entry for 3.0.0"
+)
 MIN_PYTHON = (3, 11)
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2
 MAX_BEAT_AGE = 120
 # How often start looks for the first status beat, and for how long.
 START_POLL_SECONDS = 0.5
@@ -178,12 +190,8 @@ def effective_path_lines(
     lines = ["paths this start will use:"]
     for label, path in (("socket", socket), ("log", log), ("status", status)):
         source = sources[label]
-        # Either family's variable name is a planted path and is shown as such.
-        note = (
-            f"set by {source}"
-            if source.startswith(("KEYSTEWARD_", "KEY_BROKER_"))
-            else source
-        )
+        # A variable's name is a planted path and is shown as such.
+        note = f"set by {source}" if source.startswith("KEYSTEWARD_") else source
         lines.append(f"  {label}: {_visible(path)} ({note})")
         if label == "socket" and isinstance(service, str):
             lines.append(f"  service: {service} (instance: the socket path)")
@@ -195,8 +203,8 @@ def path_sources(
 ) -> Dict[str, str]:
     """Where each path comes from: a variable name, the config, or the default.
 
-    The socket order is the client's: variable, then config, then default. Both
-    variable families are named, so an operator sees which name moved a path.
+    The socket order is the client's: variable, then config, then default. The
+    variable is named, so an operator sees which one moved a path.
     """
     from keysteward import family
 
@@ -213,27 +221,22 @@ def path_sources(
 
 
 def _origin_text(choice: Choice) -> str:
-    """How one path's origin reads in the family lines: variable, config or default."""
-    if choice.origin in ("new", "fallback"):
-        return f"{choice.origin}: {choice.name}"
+    """How one path's origin reads in the path lines: variable, config or default."""
+    if choice.origin == "variable":
+        return f"set by {choice.name}"
     return choice.origin  # "config" for a socket from the file, else "default"
 
 
-def family_lines(resolution: Resolution, socket_choice: Choice) -> List[str]:
-    """The family and path lines `status` and `check` print, in this order.
+def path_lines(resolution: Resolution, socket_choice: Choice) -> List[str]:
+    """The header and path lines `status` and `check` print, in this order.
 
     The socket arrives as its own choice because the client's order - variable,
-    then the config file's `socket` field, then the family default - is applied
-    by the caller, leniently where the verb must not fail.
+    then the config file's `socket` field, then the default - is applied by the
+    caller, leniently where the verb must not fail.
     """
     from keysteward.family import Choice
 
-    lines = [f"family: {resolution.family}"]
-    if resolution.family == "old":
-        lines[0] = (
-            "family: old (fallback; copy the config to "
-            f"{_visible(resolution.default_config)} before the old names end)"
-        )
+    lines = ["paths:"]
     items: List[tuple[str, Choice]] = [
         ("config", resolution.config),
         ("state", Choice(resolution.state, None, "default")),
@@ -244,13 +247,6 @@ def family_lines(resolution: Resolution, socket_choice: Choice) -> List[str]:
     ]
     for label, choice in items:
         lines.append(f"  {label}: {_visible(choice.value)} ({_origin_text(choice)})")
-    # A differing pair of names is a note, never a refusal: the new name wins.
-    for label in resolution.conflicts:
-        name = label.upper()
-        lines.append(
-            f"  note: KEYSTEWARD_{name} and KEY_BROKER_{name} differ; "
-            f"KEYSTEWARD_{name} is used"
-        )
     return lines
 
 
@@ -258,7 +254,7 @@ def _lenient_socket_choice(resolution: Resolution) -> Choice:
     """The socket as the client orders it, read leniently: any problem is "not set".
 
     `status` must never fail or refuse because of a config file it only peeks
-    at, so a missing or unreadable file leaves the family default in place.
+    at, so a missing or unreadable file leaves the default in place.
     """
     from keysteward.config import PLATFORM, read_config_file, read_trusted_config
     from keysteward.errors import BrokerError
@@ -307,6 +303,43 @@ def _first_named_path_problem(resolution: Resolution) -> Optional[str]:
             # The variable is named, so the operator knows which one to fix.
             return f"keysteward: {chosen.name}: {problem}"
     return None
+
+
+def _rehearsal_refusal() -> Optional[str]:
+    """The refusal line when a rehearsal variable of an earlier release is set.
+
+    Ignoring it would read the real backend in a run that meant a stand-in, so
+    `start` and `check` refuse; the daemon refuses the same way before any read.
+    """
+    from keysteward.backends.standin import old_selector_refusal
+
+    problem = old_selector_refusal(os.environ)
+    return f"keysteward: {problem}" if problem else None
+
+
+def _config_failure(exc: Exception) -> str:
+    """The line for a config that could not be loaded.
+
+    A missing config is told apart from the rest only to say where an earlier
+    release's config has to be copied: one `lstat` of that default path, which
+    is never opened.
+    """
+    from keysteward import config as cfg
+    from keysteward import family
+    from keysteward.errors import NoConfigFile
+
+    if isinstance(exc, NoConfigFile) and family.previous_config_exists():
+        return PREVIOUS_CONFIG_LINE.format(path=os.path.abspath(cfg.config_path(None)))
+    return f"keysteward: {exc}"
+
+
+def _previous_config_note() -> None:
+    """Print the note of `status` and `stop` when only an earlier config exists."""
+    from keysteward import family
+
+    resolution = family.resolve()
+    if not os.path.lexists(resolution.config.value) and family.previous_config_exists():
+        _say(PREVIOUS_CONFIG_NOTE)
 
 
 def leftover_distribution() -> bool:
@@ -482,7 +515,7 @@ def start(version_info: Optional[Sequence[int]] = None) -> int:
     version = tuple(sys.version_info[:2] if version_info is None else version_info[:2])
     if version < MIN_PYTHON:
         found = "%d.%d" % version
-        _say(f"key-broker needs Python 3.11 or later; python3 is {found}", err=True)
+        _say(f"keysteward needs Python 3.11 or later; python3 is {found}", err=True)
         return 1
     refusal = START_REFUSAL
     if _in_agent_session():
@@ -497,10 +530,14 @@ def start(version_info: Optional[Sequence[int]] = None) -> int:
     except session.SessionRefusal as exc:
         _say(f"{refusal} (why={exc.why})", err=True)
         return 1
+    rehearsal = _rehearsal_refusal()
+    if rehearsal:
+        _say(rehearsal, err=True)
+        return 1
     try:
         loaded = cfg.load_config(cfg.config_path(None))
     except BrokerError as exc:
-        _say(f"key-broker: {exc}", err=True)
+        _say(_config_failure(exc), err=True)
         return 1
     if _in_agent_session(loaded.agent_env_markers):
         _say(refusal, err=True)
@@ -552,13 +589,13 @@ def start(version_info: Optional[Sequence[int]] = None) -> int:
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        _say("another key-broker-start is running", err=True)
+        _say("another keysteward start is running", err=True)
         return 1
     running = _running_broker_pid()
     if running is not None:
         _say(
-            f"a key broker is already running (pid {running}); "
-            "stop it with key-broker-stop",
+            f"keysteward is already running (pid {running}); "
+            "stop it with keysteward stop",
             err=True,
         )
         return 1
@@ -587,17 +624,11 @@ LOADER_PREFIXES = ("LD_", "DYLD_")
 
 
 def daemon_environment(environ: Mapping[str, str], ready_fd: str) -> Dict[str, str]:
-    """The environment the daemon starts with: the caller's, minus loader variables.
-
-    The old handshake name is dropped too: the daemon reads only
-    KEYSTEWARD_READY_FD, so a stale fallback name must not reach it.
-    """
+    """The environment the daemon starts with: the caller's, minus loader variables."""
     kept = {
         k: v
         for k, v in environ.items()
-        if not k.startswith(LOADER_PREFIXES)
-        and k not in LIBC_MODULE_NAMES
-        and k != "KEY_BROKER_READY_FD"
+        if not k.startswith(LOADER_PREFIXES) and k not in LIBC_MODULE_NAMES
     }
     return {**kept, "KEYSTEWARD_READY_FD": ready_fd}
 
@@ -661,7 +692,7 @@ def _record_or_stop(path: str, child: "subprocess.Popen[bytes]") -> bool:
     """Record the daemon; when its program path cannot be read, stop it and say so."""
     if write_pidfile_record(path, child.pid):
         return True
-    _say("the key broker could not record its program path; stopped it", err=True)
+    _say("keysteward could not record its program path; stopped it", err=True)
     try:
         os.unlink(path)
     except FileNotFoundError:
@@ -685,7 +716,7 @@ def _await_broker(
             child.wait(timeout=STOP_WAIT_SECONDS)
         except subprocess.TimeoutExpired:
             pass
-        _say("the key broker exited before it was ready; last log lines:", err=True)
+        _say("keysteward exited before it was ready; last log lines:", err=True)
         _say(_tail(paths["log"], 5), err=True)
         return 1
     # A daemon that is slow to reach its own code is recorded now, so stop can find
@@ -695,7 +726,7 @@ def _await_broker(
     ready = answer == b"."
 
     _say(
-        "key broker starting in the background; approve the 1Password prompt. "
+        "keysteward starting in the background; approve the 1Password prompt. "
         f"log: {paths['log']}"
     )
     deadline = time.monotonic() + START_WAIT_SECONDS
@@ -706,7 +737,7 @@ def _await_broker(
                 return 1
             ready = True
         if child.poll() is not None:
-            _say("the key broker exited; last log lines:", err=True)
+            _say("keysteward exited; last log lines:", err=True)
             _say(_tail(paths["log"], 5), err=True)
             return 1
         if os.path.isfile(paths["status"]):
@@ -715,7 +746,7 @@ def _await_broker(
                 if not _record_or_stop(paths["pid"], child):
                     return 1
             _say(
-                f"key broker is serving (pid {child.pid}); you can close this terminal"
+                f"keysteward is serving (pid {child.pid}); you can close this terminal"
             )
             status()
             return 0
@@ -744,13 +775,13 @@ def stop() -> int:
 
     if _in_agent_session():
         _say(
-            "refusing: stopping the key broker cuts key access for every tool; "
+            "refusing: stopping keysteward cuts key access for every tool; "
             "the operator runs it",
             err=True,
         )
         return 1
     refusal = (
-        "refusing: stopping the key broker cuts key access for every tool; "
+        "refusing: stopping keysteward cuts key access for every tool; "
         "the operator runs it"
     )
     try:
@@ -774,17 +805,18 @@ def stop() -> int:
     except session.SessionRefusal as exc:
         _say(f"{refusal} (why={exc.why})", err=True)
         return 1
+    _previous_config_note()
     paths = _paths()
     record = read_pidfile(paths["pid"])
     if record is None:
-        _say("no key broker is running")
+        _say("keysteward is not running")
         return 0
     pid = int(record["pid"])
     if not is_broker(pid, record):
-        _say(f"pid {pid} is not a running key broker; nothing was signalled")
+        _say(f"pid {pid} is not a running keysteward; nothing was signalled")
         _remove(paths["pid"])
         return 0
-    _say(f"stopping key broker pid {pid}")
+    _say(f"stopping keysteward pid {pid}")
     os.kill(pid, signal.SIGTERM)
     deadline = time.monotonic() + STOP_WAIT_SECONDS
     while time.monotonic() < deadline:
@@ -810,12 +842,13 @@ def status() -> int:
 
         _say(status_line())
     say_log_state(_paths()["log"])
-    # The family lines come last, after everything status printed before.
+    # The path lines come last, after everything status printed before.
     from keysteward import family
 
     resolution = family.resolve()
-    for line in family_lines(resolution, _lenient_socket_choice(resolution)):
+    for line in path_lines(resolution, _lenient_socket_choice(resolution)):
         _say(line)
+    _previous_config_note()
     return code
 
 
@@ -829,13 +862,19 @@ def check() -> int:
     from keysteward import family
     from keysteward.errors import BrokerError
 
+    # A rehearsal variable of an earlier release is refused before anything else
+    # is printed, so the refusal is the one line `check` prints.
+    rehearsal = _rehearsal_refusal()
+    if rehearsal:
+        _say(rehearsal, err=True)
+        return 1
     resolution = family.resolve()
-    for line in family_lines(resolution, _lenient_socket_choice(resolution)):
+    for line in path_lines(resolution, _lenient_socket_choice(resolution)):
         _say(line)
     try:
         loaded = cfg.load_config(cfg.config_path(None))
     except BrokerError as exc:
-        _say(f"keysteward: {exc}", err=True)
+        _say(_config_failure(exc), err=True)
         return 1
     problem = _first_named_path_problem(resolution)
     if problem:
@@ -1139,32 +1178,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         handled = cli_windows.run(verb, rest)
         if handled is not None:
             return handled
-    if verb in ("start", "stop", "status") and not rest:
-        return {"start": start, "stop": stop, "status": status}[verb]()
+    if verb == "start" and not rest:
+        return start()
+    if verb == "stop" and not rest:
+        return stop()
+    if verb == "status" and not rest:
+        return status()
     # `check` is a macOS and Linux verb; on Windows it falls through to the
     # usage refusal, as the other unimplemented verbs do.
     if verb == "check" and not windows and not rest:
         return check()
     _say(usage, err=True)
     return 2
-
-
-def _stable(verb: str) -> None:
-    if sys.argv[1:] in (["--help"], ["-h"]):
-        _say(f"usage: key-broker-{verb}")
-        sys.exit(0)
-    # The alias runs the verb's entry with its own arguments, so it and the verb
-    # match on every path.
-    sys.exit(main([verb, *sys.argv[1:]]))
-
-
-def start_main() -> None:
-    _stable("start")
-
-
-def stop_main() -> None:
-    _stable("stop")
-
-
-def status_main() -> None:
-    _stable("status")

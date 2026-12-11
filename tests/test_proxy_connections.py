@@ -151,9 +151,8 @@ def test_the_key_is_in_the_known_config_keys():
 
 
 def test_no_environment_variable_changes_the_ceiling(short_dir, monkeypatch):
-    monkeypatch.setenv("KEY_BROKER_MAX_PROXY_CONNECTIONS", "16")
     monkeypatch.setenv("KEYSTEWARD_MAX_PROXY_CONNECTIONS", "16")
-    monkeypatch.setenv("KEY_BROKER_PROXY_CONNECTIONS", "16")
+    monkeypatch.setenv("KEYSTEWARD_PROXY_CONNECTIONS", "16")
     config = cfg.load_config(str(proxy_toml(short_dir)))
     assert config.limits.connections == 8
 
@@ -284,7 +283,7 @@ def test_busy_is_in_the_closed_code_list_at_the_end():
 def test_a_busy_answer_exits_eleven_with_the_frozen_line(short_dir, monkeypatch):
     got = run(GOOD, monkeypatch, short_dir, answer=b'{"ok": false, "code": "busy"}\n')
     assert got.code == 11
-    assert got.err == "key broker refused the request (busy)\n"
+    assert got.err == "keysteward refused the request (busy)\n"
 
 
 @socket_transport_only
@@ -311,7 +310,7 @@ def test_any_other_refusal_code_exits_eleven(short_dir, monkeypatch, code):
         answer=b'{"ok": false, "code": "' + code.encode() + b'"}\n',
     )
     assert got.code == 11
-    assert got.err == f"key broker refused the request ({code})\n"
+    assert got.err == f"keysteward refused the request ({code})\n"
 
 
 @socket_transport_only
@@ -327,7 +326,7 @@ def test_the_not_running_hint_exits_ten(short_dir, monkeypatch):
 def write_status(short_dir, monkeypatch, data):
     status = short_dir / "status"
     status.write_text(json.dumps(data))
-    monkeypatch.setenv("KEY_BROKER_STATUS", str(status))
+    monkeypatch.setenv("KEYSTEWARD_STATUS", str(status))
 
 
 def test_status_prints_the_ceiling_and_its_source(short_dir, monkeypatch, capsys):
@@ -448,10 +447,10 @@ def test_the_daemon_log_line_names_the_ceiling(monkeypatch, short_dir, capsys):
     logged = [
         text
         for text in capsys.readouterr().err.splitlines()
-        if text.startswith("key-broker: limits ")
+        if text.startswith("keysteward: limits ")
     ]
     assert logged == [
-        "key-broker: limits reads_per_hour=600 "
+        "keysteward: limits reads_per_hour=600 "
         "reads_per_service_per_minute=12 source=default,default "
         "proxy_connections=12"
     ]
@@ -464,7 +463,7 @@ def test_the_daemon_logs_the_default_ceiling(monkeypatch, short_dir, capsys):
     logged = [
         text
         for text in capsys.readouterr().err.splitlines()
-        if text.startswith("key-broker: limits ")
+        if text.startswith("keysteward: limits ")
     ]
     assert logged[0].endswith("proxy_connections=8")
 

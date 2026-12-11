@@ -98,7 +98,7 @@ def test_service_name_prefixes_and_hashes_the_instance(tmp_path):
     assert digits == digits.lower()
     assert mach.service_name("/some/socket") == mine
     assert mach.service_name("/some/other") != mine
-    stranger = mach.service_name(str(tmp_path / "broker.sock"))
+    stranger = mach.service_name(str(tmp_path / "stranger.sock"))
     assert stranger != mach.service_name(config.default_socket_path())
 
 

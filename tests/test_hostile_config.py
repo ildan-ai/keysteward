@@ -14,6 +14,7 @@ import pytest
 from keysteward import config as cfg
 from keysteward import daemon
 from keysteward import errors as kerrors
+from old_names import OLD_VARIABLE_PREFIX
 from test_broker import CLIENT_ARGV, SENTINEL, AllowAll, write_config_text
 from transport import socket_transport_only
 
@@ -100,8 +101,8 @@ def test_the_client_refuses_and_does_not_fall_back_to_the_default_socket(
     default.parent.mkdir(parents=True)
     default.symlink_to(served.path)
     path = make(short_dir)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KEY_BROKER")}
-    env["KEY_BROKER_CONFIG"] = str(path)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(OLD_VARIABLE_PREFIX)}
+    env["KEYSTEWARD_CONFIG"] = str(path)
     env["XDG_STATE_HOME"] = str(short_dir / "state")
     result = subprocess.run(
         [*CLIENT_ARGV, "ALPHA_API_KEY"],
@@ -123,8 +124,8 @@ def test_a_missing_config_still_uses_the_default_socket(short_dir, rig):
     default = short_dir / "state" / "keysteward" / "run" / "keysteward.sock"
     default.parent.mkdir(parents=True)
     default.symlink_to(served.path)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KEY_BROKER")}
-    env["KEY_BROKER_CONFIG"] = str(short_dir / "absent.toml")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(OLD_VARIABLE_PREFIX)}
+    env["KEYSTEWARD_CONFIG"] = str(short_dir / "absent.toml")
     env["XDG_STATE_HOME"] = str(short_dir / "state")
     result = subprocess.run(
         [*CLIENT_ARGV, "ALPHA_API_KEY"], capture_output=True, env=env, check=False

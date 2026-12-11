@@ -111,7 +111,7 @@ def test_the_default_check_refuses_a_squatter_by_pid(mach_setup, monkeypatch, tm
     try:
         # The pid file names this test process, not the holder.
         record_broker(os.environ, os.getpid())
-        monkeypatch.setenv("KEY_BROKER_SOCKET", setup.path)
+        monkeypatch.setenv("KEYSTEWARD_SOCKET", setup.path)
         with pytest.raises(RuntimeError) as raised:
             client_mach.fetch("ALPHA_API_KEY", check=client_mach.default_check())
         assert "(pid)" in str(raised.value)
@@ -127,7 +127,7 @@ def test_the_default_check_refuses_a_holder_running_another_command(
         # The pid and the exe path are the holder's own; the recorded command
         # is not a daemon command line, so the check refuses it.
         record_broker(os.environ, child.pid)
-        monkeypatch.setenv("KEY_BROKER_SOCKET", setup.path)
+        monkeypatch.setenv("KEYSTEWARD_SOCKET", setup.path)
         with pytest.raises(RuntimeError) as raised:
             client_mach.fetch("ALPHA_API_KEY", check=client_mach.default_check())
         assert "(command)" in str(raised.value)

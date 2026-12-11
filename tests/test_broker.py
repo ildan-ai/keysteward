@@ -50,6 +50,7 @@ from keysteward.runners import base as rbase
 from keysteward.runners import darwin as rdarwin
 from keysteward.runners import linux as rlinux
 from launcher_support import Machine
+from old_names import OLD_FOLDER, OLD_VARIABLE_PREFIX
 from transport import socket_transport_only
 
 if sys.platform != "win32":
@@ -87,20 +88,15 @@ needs_a_served_platform = pytest.mark.skipif(
 needs_peerpidfd = pytest.mark.skipif(lacks_peerpidfd(), reason=NO_PEERPIDFD_REASON)
 
 
-def stable_argv(module: str, function: str) -> List[str]:
-    """Runs a console-script entry the way its installed link would."""
-    return [
-        sys.executable,
-        "-I",
-        "-c",
-        f"from keysteward.{module} import {function}; {function}()",
-    ]
+def verb_argv(verb: str) -> List[str]:
+    """Runs a verb the way the one installed `keysteward` command would."""
+    return [sys.executable, "-I", "-m", "keysteward", verb]
 
 
-CLIENT_ARGV = stable_argv("client", "console_main")
-START_ARGV = stable_argv("cli", "start_main")
-STOP_ARGV = stable_argv("cli", "stop_main")
-STATUS_ARGV = stable_argv("cli", "status_main")
+CLIENT_ARGV = verb_argv("get")
+START_ARGV = verb_argv("start")
+STOP_ARGV = verb_argv("stop")
+STATUS_ARGV = verb_argv("status")
 
 # A fixture value that cannot match a real key shape; the tests search every
 # output for it.
@@ -459,8 +455,8 @@ def test_the_client_stderr_carries_no_value_for_each_code(short_dir, code):
 
 
 def run_client(path: Path, service: str = "ALPHA_API_KEY", stdout=subprocess.PIPE):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KEY_BROKER")}
-    env["KEY_BROKER_SOCKET"] = str(path)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(OLD_VARIABLE_PREFIX)}
+    env["KEYSTEWARD_SOCKET"] = str(path)
     return subprocess.run(
         [*CLIENT_ARGV, service],
         stdout=stdout,
@@ -506,15 +502,15 @@ def test_with_no_broker_the_client_exits_non_zero_and_prints_the_start_command(
     result = run_client(short_dir / "none.sock")
     assert result.returncode == 10
     assert result.stdout == b""
-    assert b"key-broker-start" in result.stderr
+    assert b"keysteward start" in result.stderr
 
 
 def test_a_client_with_a_nested_config_exits_non_zero_without_a_traceback(
     short_dir,
 ):
     config = write_config_text(short_dir, "a = " + "[" * 1000 + "]" * 1000)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KEY_BROKER")}
-    env["KEY_BROKER_CONFIG"] = str(config)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(OLD_VARIABLE_PREFIX)}
+    env["KEYSTEWARD_CONFIG"] = str(config)
     env["XDG_STATE_HOME"] = str(short_dir)
     result = subprocess.run(
         [*CLIENT_ARGV, "ALPHA_API_KEY"],
@@ -535,7 +531,7 @@ def test_a_client_with_a_nested_config_exits_non_zero_without_a_traceback(
 @socket_transport_only
 def test_the_client_works_inside_an_agent_session(rig):
     server = rig()
-    env = {**os.environ, "CLAUDECODE": "1", "KEY_BROKER_SOCKET": server.path}
+    env = {**os.environ, "CLAUDECODE": "1", "KEYSTEWARD_SOCKET": server.path}
     result = subprocess.run(
         [*CLIENT_ARGV, "ALPHA_API_KEY"],
         stdout=subprocess.PIPE,
@@ -591,7 +587,7 @@ def test_start_and_stop_refuse_in_an_agent_session(script, variable, short_dir):
     result = subprocess.run(script, capture_output=True, env=env, check=False)
     assert result.returncode == 1
     assert b"refusing" in result.stderr
-    assert not (short_dir / "key-broker").exists()
+    assert not (short_dir / OLD_FOLDER).exists()
     assert not (short_dir / "keysteward").exists()
 
 
@@ -668,7 +664,7 @@ def test_a_second_start_on_a_live_socket_refuses(rig, short_dir):
         scopes={"my-llm-cli": FIVE},
         get_services=FIVE,
     )
-    with pytest.raises(kerrors.BrokerError, match="another key broker"):
+    with pytest.raises(kerrors.BrokerError, match="another keysteward"):
         second.acquire()
     # The live broker still answers.
     assert first.get("ALPHA_API_KEY")["ok"] is True
@@ -691,7 +687,7 @@ def test_a_second_start_is_refused_by_the_lock_before_any_socket_is_bound(short_
     first = make()
     first.acquire()
     try:
-        with pytest.raises(kerrors.BrokerError, match="another key broker"):
+        with pytest.raises(kerrors.BrokerError, match="another keysteward"):
             make().acquire()
     finally:
         first.stop()
@@ -956,7 +952,6 @@ def test_the_default_config_is_config_toml_and_a_leftover_json_is_not_read(
     short_dir, monkeypatch
 ):
     monkeypatch.delenv("KEYSTEWARD_CONFIG", raising=False)
-    monkeypatch.delenv("KEY_BROKER_CONFIG", raising=False)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(short_dir))
     assert cfg.config_path(None) == str(short_dir / "keysteward" / "config.toml")
     leftover = short_dir / "config.json"
@@ -1199,7 +1194,7 @@ def run_status(short_dir: Path, **fields) -> subprocess.CompletedProcess:
     status = short_dir / "status"
     if fields:
         status.write_text(json.dumps(fields))
-    env = {**os.environ, "KEY_BROKER_STATUS": str(status)}
+    env = {**os.environ, "KEYSTEWARD_STATUS": str(status)}
     return subprocess.run(
         STATUS_ARGV,
         capture_output=True,
@@ -1211,13 +1206,13 @@ def run_status(short_dir: Path, **fields) -> subprocess.CompletedProcess:
 def test_status_exit_codes(short_dir):
     now = time.time()
     missing = run_status(short_dir)
-    assert missing.returncode == 2 and b"key-broker-start" in missing.stderr
+    assert missing.returncode == 2 and b"keysteward start" in missing.stderr
     fresh = run_status(
         short_dir, beat=now, cap_at=now + 600, services=["ALPHA_API_KEY"]
     )
     assert fresh.returncode == 0 and b"ALPHA_API_KEY" in fresh.stdout
     stale = run_status(short_dir, beat=now - 500, cap_at=now + 600, services=[])
-    assert stale.returncode == 1 and b"key-broker-start" in stale.stdout
+    assert stale.returncode == 1 and b"keysteward start" in stale.stdout
     capped = run_status(short_dir, beat=now, cap_at=now - 5, services=[])
     assert capped.returncode == 1 and b"cap passed" in capped.stdout
 
@@ -1385,11 +1380,11 @@ def verifier_for(procs, sanctioned, peer_pid=10):
 def test_a_tool_run_by_its_real_path_is_accepted_through_a_child(short_dir):
     tool = write_tool(short_dir)
     procs = {
-        10: proc(10, 20, "/usr/bin/python3", ("python3", "/x/key-broker-get")),
+        10: proc(10, 20, "/usr/bin/python3", ("python3", "/x/client-tool")),
         20: proc(20, 1, "/usr/bin/python3", ("/opt/p/python3", "-I", str(tool))),
     }
     # The interpreter name check uses the real basename, so name it as one.
-    procs[10] = proc(10, 20, "/opt/p/python3", ("python3", "/x/key-broker-get"))
+    procs[10] = proc(10, 20, "/opt/p/python3", ("python3", "/x/client-tool"))
     procs[20] = proc(20, 1, "/opt/p/python3", ("/opt/p/python3", "-I", str(tool)))
     verdict = verifier_for(procs, {"my-llm-cli": str(tool)}).verify(None)
     assert verdict.tool == "my-llm-cli" and verdict.pid == 10
@@ -1398,7 +1393,7 @@ def test_a_tool_run_by_its_real_path_is_accepted_through_a_child(short_dir):
 def test_no_sanctioned_ancestor_is_refused(short_dir):
     tool = write_tool(short_dir)
     procs = {
-        10: proc(10, 20, "/opt/p/python3", ("python3", "/x/key-broker-get")),
+        10: proc(10, 20, "/opt/p/python3", ("python3", "/x/client-tool")),
         20: proc(20, 30, "/bin/zsh", ("-zsh",)),
         30: proc(30, 1, "/opt/p/claude", ("claude",)),
     }
@@ -1619,7 +1614,7 @@ def test_off_macos_every_request_is_refused():
 SOCKET_BODY = f"""#!{sys.executable} -I
 import json, os, socket, sys
 conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-conn.connect(os.environ["KEY_BROKER_SOCKET"])
+conn.connect(os.environ["KEYSTEWARD_SOCKET"])
 conn.sendall(json.dumps({{"v": 1, "service": "ALPHA_API_KEY"}}).encode() + b"\\n")
 data = conn.recv(4096)
 print(json.loads(data).get("code", "ok"))
@@ -1679,7 +1674,7 @@ def live(short_dir):
 
 def run_as(rig: Rig, args: List[str], env_extra=None, stdin=None, cwd=None) -> str:
     env = {k: v for k, v in os.environ.items() if not pbase.is_injection_env(k)}
-    env["KEY_BROKER_SOCKET"] = rig.path
+    env["KEYSTEWARD_SOCKET"] = rig.path
     env.update(env_extra or {})
     result = subprocess.run(
         args,
@@ -1719,7 +1714,7 @@ def test_the_client_run_by_hand_is_refused(live):
     result = subprocess.run(
         [*CLIENT_ARGV, "ALPHA_API_KEY"],
         capture_output=True,
-        env={**os.environ, "KEY_BROKER_SOCKET": rig.path},
+        env={**os.environ, "KEYSTEWARD_SOCKET": rig.path},
         check=False,
     )
     assert result.returncode == 1
@@ -1727,7 +1722,7 @@ def test_the_client_run_by_hand_is_refused(live):
     # On macOS the client judges the answer's audit token against the broker a
     # start command recorded in its pid file; the test rig wrote no record, so
     # the client refuses its own answer instead of naming a server code.
-    assert b"not come from the key broker" in result.stderr
+    assert b"not come from keysteward" in result.stderr
 
 
 @mac_only
@@ -1836,13 +1831,13 @@ def start_env(short_dir: Path, **extra: str) -> Dict[str, str]:
     state.mkdir(mode=0o700, exist_ok=True)
     state.chmod(0o700)
     env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "OPENCODE")}
-    env.pop("KEY_BROKER_LOG", None)
+    env.pop("KEYSTEWARD_LOG", None)
     env.update(
         {
             "XDG_STATE_HOME": str(state),
-            "KEY_BROKER_LOG": str(short_dir / "broker.log"),
-            "KEY_BROKER_STATUS": str(state / "keysteward" / "status"),
-            "KEY_BROKER_CONFIG": str(write_config(short_dir)),
+            "KEYSTEWARD_LOG": str(short_dir / "broker.log"),
+            "KEYSTEWARD_STATUS": str(state / "keysteward" / "status"),
+            "KEYSTEWARD_CONFIG": str(write_config(short_dir)),
             "KEYSTEWARD_STAND_IN_VALUE": "throwaway-nonce",
             **extra,
         }
@@ -2044,7 +2039,7 @@ def test_start_and_stop_run_with_a_stand_in_broker(short_dir):
         started = run_in_terminal(START_ARGV, capture_output=True, env=env, timeout=60)
         assert started.returncode == 0, started.stderr
         assert b"serving" in started.stdout
-        assert b"stand-in" in Path(env["KEY_BROKER_LOG"]).read_bytes().lower()
+        assert b"stand-in" in Path(env["KEYSTEWARD_LOG"]).read_bytes().lower()
         again = run_in_terminal(START_ARGV, capture_output=True, env=env, timeout=60)
         assert again.returncode == 1 and b"already running" in again.stderr
     finally:
@@ -2059,13 +2054,13 @@ def test_start_under_python_3_10_stops_with_one_line_naming_the_version(
     short_dir, monkeypatch, capsys
 ):
     monkeypatch.setenv("XDG_STATE_HOME", str(short_dir / "state"))
-    monkeypatch.setenv("KEY_BROKER_LOG", str(short_dir / "broker.log"))
+    monkeypatch.setenv("KEYSTEWARD_LOG", str(short_dir / "broker.log"))
     monkeypatch.delenv("CLAUDECODE", raising=False)
     monkeypatch.delenv("OPENCODE", raising=False)
     assert cli.start(version_info=(3, 10, 12)) == 1
     assert (
         capsys.readouterr().err
-        == "key-broker needs Python 3.11 or later; python3 is 3.10\n"
+        == "keysteward needs Python 3.11 or later; python3 is 3.10\n"
     )
     assert not (short_dir / "state").exists()
 
@@ -2087,7 +2082,7 @@ def test_hardening_runs_before_the_first_read_of_1password(short_dir, monkeypatc
     monkeypatch.delenv("OPENCODE", raising=False)
     monkeypatch.delenv("KEYSTEWARD_STAND_IN_VALUE", raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(short_dir / "state"))
-    monkeypatch.setenv("KEY_BROKER_STATUS", str(short_dir / "state" / "status"))
+    monkeypatch.setenv("KEYSTEWARD_STATUS", str(short_dir / "state" / "status"))
     monkeypatch.setattr(cfg, "MEASURED_PLATFORMS", frozenset({"darwin", "linux"}))
     config = write_config(short_dir, max_hours=0.0001)
     assert daemon.main(["--config", str(config)]) == 0
@@ -2126,12 +2121,12 @@ def test_broker_and_client_agree_on_the_socket_path(
 ):
     fields = {"socket": config_socket} if config_socket else {}
     config_file = write_config(short_dir, **fields)
-    monkeypatch.setenv("KEY_BROKER_CONFIG", str(config_file))
+    monkeypatch.setenv("KEYSTEWARD_CONFIG", str(config_file))
     monkeypatch.setenv("XDG_STATE_HOME", str(short_dir / "state"))
     if env_socket:
-        monkeypatch.setenv("KEY_BROKER_SOCKET", env_socket)
+        monkeypatch.setenv("KEYSTEWARD_SOCKET", env_socket)
     else:
-        monkeypatch.delenv("KEY_BROKER_SOCKET", raising=False)
+        monkeypatch.delenv("KEYSTEWARD_SOCKET", raising=False)
     config = cfg.load_config(str(config_file))
     assert cfg.socket_path(config) == load_client().socket_path()
 
@@ -2578,7 +2573,7 @@ def test_stand_in_mode_serves_generated_values_and_never_runs_op(short_dir):
     env = {
         **{k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "OPENCODE")},
         "XDG_STATE_HOME": str(state),
-        "KEY_BROKER_STATUS": str(state / "status"),
+        "KEYSTEWARD_STATUS": str(state / "status"),
         "KEYSTEWARD_STAND_IN_VALUE": "throwaway-nonce",
         "PATH": f"{spy}{os.pathsep}{os.environ['PATH']}",
     }
@@ -2639,7 +2634,7 @@ def test_an_empty_stand_in_variable_fails_closed_instead_of_reading_1password(
     env = {
         **{k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "OPENCODE")},
         "XDG_STATE_HOME": str(state),
-        "KEY_BROKER_STATUS": str(state / "status"),
+        "KEYSTEWARD_STATUS": str(state / "status"),
         "KEYSTEWARD_STAND_IN_VALUE": "",
     }
     result = subprocess.run(
@@ -2684,7 +2679,7 @@ def test_an_unmeasured_linux_host_refuses_to_start_and_reads_nothing(short_dir):
     env = {
         **{k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "OPENCODE")},
         "XDG_STATE_HOME": str(state),
-        "KEY_BROKER_STATUS": str(status),
+        "KEYSTEWARD_STATUS": str(status),
         "PATH": f"{spy}{os.pathsep}{os.environ['PATH']}",
     }
     result = subprocess.run(
@@ -2798,7 +2793,7 @@ def test_a_kernel_that_names_a_pidfd_but_cannot_give_one_fails_closed():
 def test_the_linux_layer_reads_the_process_facts_from_proc(short_dir):
     root = short_dir / "proc"
     root.mkdir()
-    write_proc(root, 10, "/opt/p/python3", ("python3", "/x/key-broker-get"), ppid=20)
+    write_proc(root, 10, "/opt/p/python3", ("python3", "/x/client-tool"), ppid=20)
     write_proc(root, 20, "/opt/p/python3", ("python3", "/x/tool"), env=("PATH", "HOME"))
     info = linux_inspector(root).info(20)
     assert info == pbase.ProcInfo(
@@ -3031,7 +3026,7 @@ def start_as_linux(
     if stand_in is not None:
         monkeypatch.setenv("KEYSTEWARD_STAND_IN_VALUE", stand_in)
     monkeypatch.setenv("XDG_STATE_HOME", str(short_dir / "state"))
-    monkeypatch.setenv("KEY_BROKER_STATUS", str(short_dir / "state" / "status"))
+    monkeypatch.setenv("KEYSTEWARD_STATUS", str(short_dir / "state" / "status"))
     config = write_config(short_dir, max_hours=0.0001)
     return daemon.main(["--config", str(config)])
 
@@ -3327,5 +3322,5 @@ def test_start_puts_the_log_where_each_os_keeps_logs(
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_STATE_HOME", str(short_dir / "state"))
-    monkeypatch.delenv("KEY_BROKER_LOG", raising=False)
+    monkeypatch.delenv("KEYSTEWARD_LOG", raising=False)
     assert cli._paths()["log"] == str(short_dir / expected)

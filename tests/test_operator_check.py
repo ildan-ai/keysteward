@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from keysteward import cli
+from old_names import OLD_PATH_VARIABLES
 from test_broker import write_config
 
 USAGE = (
@@ -28,7 +29,7 @@ class StoppedBeforeApproval(Exception):
 
 @pytest.fixture
 def homes(tmp_path, monkeypatch):
-    """Clean XDG homes, so the family is decided by what the test plants."""
+    """Clean XDG homes, so the paths are decided by what the test plants."""
     for name in (
         "CLAUDECODE",
         "OPENCODE",
@@ -36,10 +37,7 @@ def homes(tmp_path, monkeypatch):
         "KEYSTEWARD_SOCKET",
         "KEYSTEWARD_LOG",
         "KEYSTEWARD_STATUS",
-        "KEY_BROKER_CONFIG",
-        "KEY_BROKER_SOCKET",
-        "KEY_BROKER_LOG",
-        "KEY_BROKER_STATUS",
+        *OLD_PATH_VARIABLES,
     ):
         monkeypatch.delenv(name, raising=False)
     config_home = tmp_path / "config-home"
@@ -49,9 +47,9 @@ def homes(tmp_path, monkeypatch):
     return tmp_path, config_home, state_home
 
 
-def plant_config(config_home, family, **fields):
-    """A good config at the default location of the named family."""
-    folder = config_home / ("keysteward" if family == "new" else "key-broker")
+def plant_config(config_home, **fields):
+    """A good config at the default location."""
+    folder = config_home / "keysteward"
     folder.mkdir(parents=True)
     return write_config(folder, **fields)
 
@@ -75,17 +73,16 @@ def check_run(run_verb):
     return run
 
 
-# -------- a good config in each family --------
+# -------- a good config --------
 
 
-@pytest.mark.parametrize("family", ["new", "old"])
-def test_a_good_config_in_each_family_passes(run_verb, homes, family):
+def test_a_good_config_passes(run_verb, homes):
     _, config_home, _ = homes
-    plant_config(config_home, family)
+    plant_config(config_home)
     check = check_run(run_verb)
     code, out, err = check()
     assert code == 0
-    assert f"family: {family}" in out
+    assert "paths:" in out.splitlines()
     assert "  config: " in out and "  socket: " in out
     assert out.splitlines()[-1] == "check: ok"
     assert err == ""
@@ -105,7 +102,7 @@ def test_a_missing_config_is_refused_for_the_new_family_path(run_verb, homes):
 
 def test_an_unknown_field_is_refused(run_verb, homes):
     _, config_home, _ = homes
-    plant_config(config_home, "new", bogus=1)
+    plant_config(config_home, bogus=1)
     check = check_run(run_verb)
     code, out, err = check()
     assert code == 1
@@ -114,7 +111,7 @@ def test_an_unknown_field_is_refused(run_verb, homes):
 
 def test_a_world_writable_config_is_refused(run_verb, homes):
     _, config_home, _ = homes
-    config = plant_config(config_home, "new")
+    config = plant_config(config_home)
     config.chmod(0o666)
     check = check_run(run_verb)
     code, out, err = check()
@@ -122,16 +119,13 @@ def test_a_world_writable_config_is_refused(run_verb, homes):
     assert err.startswith("keysteward: ")
 
 
-@pytest.mark.parametrize("variable", ["KEYSTEWARD_SOCKET", "KEY_BROKER_SOCKET"])
-def test_a_named_socket_in_an_untrusted_folder_is_refused(
-    run_verb, homes, monkeypatch, variable
-):
+def test_a_named_socket_in_an_untrusted_folder_is_refused(run_verb, homes, monkeypatch):
     tmp_path, config_home, _ = homes
-    plant_config(config_home, "new")
+    plant_config(config_home)
     loose = tmp_path / "loose"
     loose.mkdir()
     loose.chmod(0o770)
-    monkeypatch.setenv(variable, str(loose / "s.sock"))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(loose / "s.sock"))
     check = check_run(run_verb)
     code, out, err = check()
     assert code == 1
@@ -146,7 +140,7 @@ def test_check_never_writes_or_opens_a_socket_or_starts_a_process(
     run_verb, homes, monkeypatch
 ):
     _, config_home, _ = homes
-    plant_config(config_home, "new")
+    plant_config(config_home)
 
     def refuse(name):
         def call(*args, **kwargs):
@@ -193,7 +187,7 @@ def test_check_prints_the_summary_block_exactly_like_start(
     run_verb, homes, monkeypatch, capsys
 ):
     _, config_home, _ = homes
-    plant_config(config_home, "new")
+    plant_config(config_home)
     monkeypatch.setattr(cli, "_running_broker_pid", lambda: None)
 
     def launch(paths):
@@ -222,7 +216,7 @@ def test_the_leftover_warning_appears_only_when_patched_and_never_changes_the_co
     run_verb, homes, monkeypatch
 ):
     _, config_home, _ = homes
-    plant_config(config_home, "new")
+    plant_config(config_home)
     monkeypatch.setattr(cli, "leftover_distribution", lambda: True)
     check = check_run(run_verb)
     code, out, err = check()
@@ -272,7 +266,7 @@ def test_check_names_the_macos_service_the_clients_will_look_up(
     from keysteward import mach
 
     _, config_home, _ = homes
-    plant_config(config_home, "old")
+    plant_config(config_home)
     monkeypatch.setattr(cfg, "PLATFORM", "darwin")
     monkeypatch.setattr("sys.platform", "darwin")
     code, out, err = run_verb(["check"])
@@ -285,7 +279,7 @@ def test_check_names_the_macos_service_the_clients_will_look_up(
 
 def test_check_refuses_a_state_folder_start_would_refuse(run_verb, homes, monkeypatch):
     _, config_home, state_home = homes
-    plant_config(config_home, "new")
+    plant_config(config_home)
     folder = state_home / "keysteward"
     folder.mkdir(parents=True)
     real_stat = os.stat
@@ -310,7 +304,7 @@ def test_check_accepts_a_missing_state_folder_and_never_changes_a_wide_one(
     run_verb, homes
 ):
     _, config_home, state_home = homes
-    plant_config(config_home, "new")
+    plant_config(config_home)
     code, out, err = run_verb(["check"])
     assert code == 0 and not (state_home / "keysteward").exists()
     folder = state_home / "keysteward"

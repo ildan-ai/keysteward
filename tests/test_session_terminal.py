@@ -70,7 +70,7 @@ def test_without_stdin_tty_or_a_controlling_tty_it_refuses_no_terminal(
     assert str(info.value) == "why=no-terminal"
 
 
-@pytest.mark.parametrize("name", ("KEY_BROKER_ASSUME_TERMINAL", "CI"))
+@pytest.mark.parametrize("name", ("KEYSTEWARD_ASSUME_TERMINAL", "CI"))
 def test_an_environment_variable_does_not_turn_a_pipe_into_a_terminal(
     monkeypatch, name
 ):

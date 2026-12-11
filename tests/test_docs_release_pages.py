@@ -33,7 +33,7 @@ def test_the_publication_record_has_a_row_for_each_version_with_a_tag_and_a_pypi
             if line.startswith("| ") and not line.startswith("| ---")
         )
     }
-    for version in ("0.1.0", "0.2.0", "2.0.0"):
+    for version in ("0.1.0", "0.2.0", "2.0.0", "3.0.0"):
         assert version in rows, f"no row for {version}"
     for version in ("0.1.0", "0.2.0"):
         assert re.search(rf"`v{re.escape(version)}`", rows[version][1])

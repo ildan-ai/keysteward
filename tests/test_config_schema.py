@@ -553,7 +553,7 @@ def test_the_nearest_listed_program_decides_the_scope(short_dir, rig):
     far_folder.mkdir()
     far = write_tool(far_folder, "my-other-tool")
     procs = {
-        10: proc(10, 11, "/opt/p/python3", ("python3", "/x/key-broker-get")),
+        10: proc(10, 11, "/opt/p/python3", ("python3", "/x/client-tool")),
         11: proc(11, 12, "/opt/p/python3", ("/opt/p/python3", "-I", str(near))),
         12: proc(12, 1, "/opt/p/python3", ("/opt/p/python3", "-I", str(far))),
     }

@@ -308,7 +308,7 @@ class MachServer(Server):
                 except Exception as exc:
                     # Never the message: no value can ride in an exception text.
                     self._log(
-                        "key-broker: internal error in a request "
+                        "keysteward: internal error in a request "
                         f"({type(exc).__name__})"
                     )
                     got.destroy()

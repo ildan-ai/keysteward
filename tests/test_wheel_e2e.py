@@ -24,8 +24,6 @@ def test_every_console_script_answers_help_with_a_usage_line(installed, name, fl
     )
     assert done.returncode == 0
     assert done.stdout.startswith("usage: ")
-    if name == "key-broker-request":
-        assert done.stdout.startswith("usage: key-broker-request")
     assert done.stderr == ""
 
 
@@ -35,8 +33,8 @@ def sanctioned_client(short_dir: Path, installed: Path) -> Path:
     tool.write_text(
         f"#!{sys.executable} -I\n"
         "import subprocess, sys\n"
-        f"done = subprocess.run([{str(installed / 'bin' / 'key-broker-get')!r}, 'ALPHA_API_KEY'],"
-        " capture_output=True, text=True)\n"
+        f"done = subprocess.run([{str(installed / 'bin' / 'keysteward')!r}, 'get', "
+        "'ALPHA_API_KEY'], capture_output=True, text=True)\n"
         "print(done.returncode)\n"
         "print(done.stdout)\n"
         "print(done.stderr)\n"
@@ -50,7 +48,7 @@ def env_for(short_dir: Path, installed: Path) -> Dict[str, str]:
     if sys.platform == "darwin":
         # The test interpreter may be a venv, which the broker takes only when listed.
         config = write_config(short_dir, interpreters=[sys.executable])
-        env["KEY_BROKER_CONFIG"] = str(config)
+        env["KEYSTEWARD_CONFIG"] = str(config)
     env["PATH"] = f"{installed / 'bin'}{os.pathsep}{env['PATH']}"
     return env
 
@@ -64,7 +62,7 @@ def test_the_installed_wheel_starts_serves_a_listed_program_and_stops(
     tool = sanctioned_client(short_dir, installed)
     try:
         started = run_in_terminal(
-            [str(installed / "bin" / "key-broker-start")],
+            [str(installed / "bin" / "keysteward"), "start"],
             capture_output=True,
             env=env,
             timeout=60,
@@ -83,7 +81,7 @@ def test_the_installed_wheel_starts_serves_a_listed_program_and_stops(
             assert "peer-refused" in rest
         # Anything that is not the listed program is refused on every platform.
         direct = subprocess.run(
-            [str(installed / "bin" / "key-broker-get"), "ALPHA_API_KEY"],
+            [str(installed / "bin" / "keysteward"), "get", "ALPHA_API_KEY"],
             capture_output=True,
             text=True,
             env=env,
@@ -94,13 +92,13 @@ def test_the_installed_wheel_starts_serves_a_listed_program_and_stops(
         assert SENTINEL not in direct.stderr
     finally:
         stopped = run_in_terminal(
-            [str(installed / "bin" / "key-broker-stop")],
+            [str(installed / "bin" / "keysteward"), "stop"],
             capture_output=True,
             env=env,
             timeout=60,
         )
     assert stopped.returncode == 0
     deadline = time.monotonic() + 10
-    while (Path(env["KEY_BROKER_STATUS"])).exists() and time.monotonic() < deadline:
+    while (Path(env["KEYSTEWARD_STATUS"])).exists() and time.monotonic() < deadline:
         time.sleep(0.1)
-    assert not Path(env["KEY_BROKER_STATUS"]).exists()
+    assert not Path(env["KEYSTEWARD_STATUS"]).exists()

@@ -32,14 +32,14 @@ def test_server_class_matches_the_platform():
 
 
 def test_effective_path_lines_with_and_without_a_service():
-    socket = "/state/key-broker/broker.sock"
-    log = "/state/key-broker/broker.log"
-    status = "/state/key-broker/status"
-    sources = {"socket": "default", "log": "KEY_BROKER_LOG", "status": "default"}
+    socket = "/state/keysteward/run/keysteward.sock"
+    log = "/state/keysteward/keysteward.log"
+    status = "/state/keysteward/status"
+    sources = {"socket": "default", "log": "KEYSTEWARD_LOG", "status": "default"}
     old = [
         "paths this start will use:",
         f"  socket: {socket} (default)",
-        f"  log: {log} (set by KEY_BROKER_LOG)",
+        f"  log: {log} (set by KEYSTEWARD_LOG)",
         f"  status: {status} (default)",
     ]
     assert cli.effective_path_lines(socket, log, status, sources) == old
@@ -129,11 +129,11 @@ def test_start_refuses_when_the_inspector_cannot_be_built(short_dir):
     assert SENTINEL.encode() not in err
     lines = [line for line in err.decode().splitlines() if line.strip()]
     assert len(lines) == 1
-    assert lines[0].startswith("key-broker:")
+    assert lines[0].startswith("keysteward:")
     assert "could not start" in lines[0]
     assert "refusing to serve" in lines[0]
     assert "Too many open files" in lines[0]
-    assert not os.path.exists(env["KEY_BROKER_STATUS"])
+    assert not os.path.exists(env["KEYSTEWARD_STATUS"])
     assert b"serving" not in err
 
 
@@ -175,7 +175,7 @@ def test_the_daemon_exits_nonzero_with_one_line_when_the_service_port_dies(short
     assert len(failed) == 1
     assert "0x10004009" in failed[0]
     assert "Traceback" not in err
-    assert not os.path.exists(env["KEY_BROKER_STATUS"])
+    assert not os.path.exists(env["KEYSTEWARD_STATUS"])
 
 
 def _name_and_codes_child_code(src: str) -> str:

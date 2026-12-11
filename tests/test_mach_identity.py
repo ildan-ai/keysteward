@@ -17,6 +17,7 @@ from keysteward import audit
 from keysteward.peer import base as pbase
 from keysteward.peer import darwin as pdarwin
 from mach_support import REPO, MachRig, permissive_client_argv
+from old_names import OLD_VARIABLE_PREFIX
 from test_broker import FIVE, SENTINEL, mac_only
 
 pytestmark = [mac_only]
@@ -59,9 +60,9 @@ def env_for(rig: Any) -> Dict[str, str]:
     env = {
         name: value
         for name, value in os.environ.items()
-        if not name.startswith("KEY_BROKER") and not pbase.is_injection_env(name)
+        if not name.startswith(OLD_VARIABLE_PREFIX) and not pbase.is_injection_env(name)
     }
-    env["KEY_BROKER_SOCKET"] = rig.path
+    env["KEYSTEWARD_SOCKET"] = rig.path
     return env
 
 

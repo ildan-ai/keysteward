@@ -170,7 +170,7 @@ class RotatingLog:
         # After another file's worth of lines, not on every line.
         self._retry_at = self._size + self._max
         self._note(
-            f"key-broker: log rotation failed ({problem}); "
+            f"keysteward: log rotation failed ({problem}); "
             "still writing to the current file"
         )
 
@@ -211,14 +211,14 @@ class RotatingLog:
         self._size = 0
         self._retry_at = 0
         name = os.path.basename(target)
-        self._note(f"key-broker: log rotated; earlier lines are in {name}")
+        self._note(f"keysteward: log rotated; earlier lines are in {name}")
         if self._on_reopen is not None:
             try:
                 self._on_reopen(self._fd)
             except Exception as exc:  # any failure here must not drop the audit line
                 detail = getattr(exc, "strerror", None) or exc
                 self._note(
-                    "key-broker: log rotated but standard output and error could not "
+                    "keysteward: log rotated but standard output and error could not "
                     f"follow the new file ({type(exc).__name__}: {detail})"
                 )
 

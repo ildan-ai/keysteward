@@ -10,7 +10,9 @@ import pytest
 from keysteward import config as cfg
 from keysteward import proxy as px
 from keysteward import service_windows as sw
+from keysteward.backends.standin import OLD_SELECTOR_REFUSAL
 from keysteward.errors import BrokerError
+from old_names import OLD_REHEARSAL_VARIABLE
 from test_win_peer import ENTRY, INTERP, TOOL, facts
 from test_win_proxy import decode, proxy_config
 from winfakes import (
@@ -29,8 +31,8 @@ STAND_IN = {sw.STAND_IN_ENV: SENTINEL}
 @pytest.fixture(autouse=True)
 def windows_platform(monkeypatch):
     monkeypatch.setattr(cfg, "PLATFORM", "win32")
-    monkeypatch.delenv("KEY_BROKER_SOCKET", raising=False)
-    monkeypatch.delenv("KEY_BROKER_CONFIG", raising=False)
+    monkeypatch.delenv("KEYSTEWARD_SOCKET", raising=False)
+    monkeypatch.delenv("KEYSTEWARD_CONFIG", raising=False)
 
 
 KEY = f"{SENTINEL}-alpha"
@@ -694,35 +696,20 @@ def test_the_cap_passing_during_the_upstream_connect_sends_no_key(service):
     )
 
 
-OLD_STAND_IN_ENV = "KEY_BROKER_STAND_IN_VALUE"
-
-
-def test_the_old_selector_name_alone_serves_stand_in_values(service):
-    svc = service(environ={OLD_STAND_IN_ENV: SENTINEL})
-    reply = load(svc)
-    assert reply.get("code") != "not-loaded", reply
-    assert svc.table.names() != []
-
-
-def test_the_new_selector_wins_over_the_old_one(service):
-    svc = service(environ={sw.STAND_IN_ENV: SENTINEL, OLD_STAND_IN_ENV: ""})
-    reply = load(svc)
-    assert reply.get("code") != "not-loaded", reply
-    assert svc.table.names() != []
-
-
-def test_an_empty_new_selector_with_the_old_one_set_never_reads_the_backend(service):
-    svc = service(environ={sw.STAND_IN_ENV: "", OLD_STAND_IN_ENV: SENTINEL})
+@pytest.mark.parametrize(
+    "environ",
+    [
+        {OLD_REHEARSAL_VARIABLE: SENTINEL},
+        {OLD_REHEARSAL_VARIABLE: ""},
+        {sw.STAND_IN_ENV: SENTINEL, OLD_REHEARSAL_VARIABLE: ""},
+        {sw.STAND_IN_ENV: "", OLD_REHEARSAL_VARIABLE: SENTINEL},
+    ],
+    ids=["old-only", "old-empty", "new-and-old", "new-empty-and-old"],
+)
+def test_an_old_selector_is_refused_and_never_reads_the_backend(service, environ):
+    svc = service(environ=environ)
     svc.as_entry()
     reply = answer(svc.talk(control_bytes("load")))
     assert reply["code"] == "not-loaded"
-    assert "plain ASCII token" in reply["reason"]
+    assert reply["reason"] == OLD_SELECTOR_REFUSAL
     assert svc.table.names() == []
-
-
-def test_an_empty_old_selector_alone_never_reads_the_backend(service):
-    svc = service(environ={OLD_STAND_IN_ENV: ""})
-    svc.as_entry()
-    reply = answer(svc.talk(control_bytes("load")))
-    assert reply["code"] == "not-loaded"
-    assert "plain ASCII token" in reply["reason"]

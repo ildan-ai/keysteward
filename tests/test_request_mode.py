@@ -61,11 +61,11 @@ def good_config(short_dir):
 
 def mode_run(argv, monkeypatch, short_dir, config):
     """`client_request.main` with the socket pointed at a Stub nobody may call."""
-    path = short_dir / "broker.sock"
+    path = short_dir / "ks.sock"
     stub = Stub(path, b"")
-    monkeypatch.setenv("KEY_BROKER_SOCKET", str(path))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(path))
     if config is not None:
-        monkeypatch.setenv("KEY_BROKER_CONFIG", str(config))
+        monkeypatch.setenv("KEYSTEWARD_CONFIG", str(config))
     out, err = io.BytesIO(), io.BytesIO()
     fake_in = SimpleNamespace(buffer=io.BytesIO(b""), isatty=lambda: False)
     monkeypatch.setattr(sys, "stdin", fake_in, raising=False)
@@ -136,8 +136,8 @@ def test_mode_usage_errors_exit_two(argv, short_dir, monkeypatch):
 
 def test_the_request_entries_refuse_on_windows(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr("keysteward.config.PLATFORM", "win32")
-    monkeypatch.setenv("KEY_BROKER_CONFIG", str(tmp_path / "missing.toml"))
-    monkeypatch.setenv("KEY_BROKER_SOCKET", str(tmp_path / "s.sock"))
+    monkeypatch.setenv("KEYSTEWARD_CONFIG", str(tmp_path / "missing.toml"))
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", str(tmp_path / "s.sock"))
     from keysteward import client_request
 
     for argv in (["--mode", "X"], ["alpha", "GET", "/x"]):
@@ -162,18 +162,13 @@ def test_the_cli_verb_delegates_and_the_help_lists_it(short_dir, monkeypatch, ca
     assert any(line.startswith("  request") for line in out.splitlines())
 
 
-def test_the_console_script_is_declared_and_runs(monkeypatch, capsys):
+def test_request_is_a_verb_of_the_one_console_script(capsys):
     root = Path(__file__).resolve().parent.parent
     with open(root / "pyproject.toml", "rb") as fh:
         scripts = tomllib.load(fh)["project"]["scripts"]
-    assert scripts["key-broker-request"] == "keysteward.client_request:console_main"
+    assert scripts == {"keysteward": "keysteward.cli:main"}
     from keysteward import client_request
 
-    assert callable(client_request.console_main)
-    monkeypatch.setattr(sys, "argv", ["key-broker-request", "--help"])
-    with pytest.raises(SystemExit) as stop:
-        client_request.console_main()
-    assert stop.value.code == 0
-    assert (
-        capsys.readouterr().out.splitlines()[0].startswith("usage: key-broker-request")
-    )
+    assert not hasattr(client_request, "console_main")
+    assert cli.main(["request"]) == 2
+    assert capsys.readouterr().err.startswith("usage: keysteward request <SERVICE>")

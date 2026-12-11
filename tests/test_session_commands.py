@@ -22,6 +22,7 @@ pytestmark = pytest.mark.skipif(
 from keysteward import cli, daemon  # noqa: E402
 from keysteward import config as cfgmod  # noqa: E402
 from keysteward.cli import START_REFUSAL  # noqa: E402
+from old_names import OLD_FOLDER  # noqa: E402
 from test_broker import (  # noqa: E402
     START_ARGV,
     STOP_ARGV,
@@ -31,8 +32,7 @@ from test_broker import (  # noqa: E402
 )
 
 STOP_REFUSAL = (
-    "refusing: stopping the key broker cuts key access for every tool; "
-    "the operator runs it"
+    "refusing: stopping keysteward cuts key access for every tool; the operator runs it"
 )
 # An absolute plain path a config may add as an agent program.
 PLANTED = "/opt/tools/my-agent"
@@ -87,7 +87,7 @@ def start_run(tmp_path, monkeypatch, capsys):
     """Run `start` in-process up to the launch, and return what it printed."""
     clear_markers(monkeypatch)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setenv("KEY_BROKER_CONFIG", str(write_config(tmp_path)))
+    monkeypatch.setenv("KEYSTEWARD_CONFIG", str(write_config(tmp_path)))
     monkeypatch.setattr(cli, "_running_broker_pid", lambda: None)
 
     def launch(paths):
@@ -110,7 +110,7 @@ def stop_run(tmp_path, monkeypatch, capsys):
     """Run `stop` in-process with no broker running, and return code and text."""
     clear_markers(monkeypatch)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setenv("KEY_BROKER_CONFIG", str(write_config(tmp_path)))
+    monkeypatch.setenv("KEYSTEWARD_CONFIG", str(write_config(tmp_path)))
 
     def run():
         code = cli.stop()
@@ -120,8 +120,8 @@ def stop_run(tmp_path, monkeypatch, capsys):
 
 
 def assert_no_state(base) -> None:
-    # Both families: a refusal must leave neither folder behind.
-    assert not (base / "state" / "key-broker").exists()
+    # A refusal must leave no folder behind, under either name.
+    assert not (base / "state" / OLD_FOLDER).exists()
     assert not (base / "state" / "keysteward").exists()
 
 
@@ -160,7 +160,7 @@ def test_start_asks_for_the_config_added_agent_programs(
         return proxy
 
     monkeypatch.setattr(cfgmod, "load_config", wrapped)
-    monkeypatch.setenv("KEY_BROKER_CONFIG", str(write_config(tmp_path)))
+    monkeypatch.setenv("KEYSTEWARD_CONFIG", str(write_config(tmp_path)))
     captured = start_run()
     assert captured.err == f"{START_REFUSAL} (why=agent-ancestor)\n"
     assert fakes.calls == [("start", ()), ("start", (PLANTED,))]
@@ -181,7 +181,7 @@ def test_start_checks_the_session_before_it_reads_the_config(
 
     monkeypatch.setattr(cfgmod, "load_config", wrapped)
     monkeypatch.setenv(
-        "KEY_BROKER_CONFIG", str(write_config_text(tmp_path, "services = ["))
+        "KEYSTEWARD_CONFIG", str(write_config_text(tmp_path, "services = ["))
     )
     captured = start_run()
     assert fakes.calls == [("start", ()), ("config",)]
@@ -204,11 +204,11 @@ def test_stop_lives_with_a_config_it_cannot_load(stop_run, tmp_path, monkeypatch
     fakes = Fakes()
     fakes.install(monkeypatch)
     monkeypatch.setenv(
-        "KEY_BROKER_CONFIG", str(write_config_text(tmp_path, "services = ["))
+        "KEYSTEWARD_CONFIG", str(write_config_text(tmp_path, "services = ["))
     )
     code, captured = stop_run()
     assert code == 0
-    assert captured.out == "no key broker is running\n"
+    assert captured.out == "keysteward is not running\n"
     assert fakes.calls == [("start", ()), ("start", ())]
 
 
@@ -219,7 +219,7 @@ def test_the_claudecode_marker_refuses_before_any_session_check(
     fakes.install(monkeypatch)
     clear_markers(monkeypatch)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setenv("KEY_BROKER_CONFIG", str(write_config(tmp_path)))
+    monkeypatch.setenv("KEYSTEWARD_CONFIG", str(write_config(tmp_path)))
     monkeypatch.setattr(cli, "_running_broker_pid", lambda: None)
     monkeypatch.setenv("CLAUDECODE", "1")
     assert cli.start() == 1
@@ -256,7 +256,7 @@ def test_a_piped_stdin_says_no_terminal_and_starts_nothing(script, short_dir):
     assert result.returncode == 1
     why = result.stderr.rstrip().split(b"\n")[-1]
     assert why.endswith(b"(why=no-terminal)")
-    assert not (short_dir / "state" / "key-broker").exists()
+    assert not (short_dir / "state" / OLD_FOLDER).exists()
     assert not (short_dir / "state" / "keysteward").exists()
 
 
@@ -265,7 +265,7 @@ def test_start_in_a_terminal_gets_past_the_session_checks(short_dir):
     from ptyrun import run_in_terminal
 
     env = start_env(
-        short_dir, KEY_BROKER_CONFIG=str(short_dir / "absent" / "config.toml")
+        short_dir, KEYSTEWARD_CONFIG=str(short_dir / "absent" / "config.toml")
     )
     code, out, err = fields(run_in_terminal(START_ARGV, env=env, capture_output=True))
     assert b"why=" not in err and b"why=" not in out
@@ -276,12 +276,12 @@ def test_stop_in_a_terminal_gets_past_the_session_checks(short_dir):
     from ptyrun import run_in_terminal
 
     env = start_env(
-        short_dir, KEY_BROKER_CONFIG=str(short_dir / "absent" / "config.toml")
+        short_dir, KEYSTEWARD_CONFIG=str(short_dir / "absent" / "config.toml")
     )
     code, out, err = fields(run_in_terminal(STOP_ARGV, env=env, capture_output=True))
     assert b"why=" not in err and b"why=" not in out
     assert code == 0
-    assert b"no key broker is running" in out
+    assert b"keysteward is not running" in out
 
 
 # -------- the daemon --------
@@ -292,8 +292,8 @@ def daemon_call(short_dir, monkeypatch, capsys):
     """Run `daemon.main` in-process with a plain environment and a real config."""
     clear_markers(monkeypatch)
     monkeypatch.setenv("XDG_STATE_HOME", str(short_dir / "state"))
-    monkeypatch.setenv("KEY_BROKER_CONFIG", str(write_config(short_dir)))
-    monkeypatch.setenv("KEY_BROKER_LOG", str(short_dir / "broker.log"))
+    monkeypatch.setenv("KEYSTEWARD_CONFIG", str(write_config(short_dir)))
+    monkeypatch.setenv("KEYSTEWARD_LOG", str(short_dir / "broker.log"))
     reads: List[str] = []
 
     def watch_reads(*args, **kwargs):

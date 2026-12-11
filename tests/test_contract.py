@@ -22,6 +22,7 @@ from keysteward import ratelimit as kratelimit
 from keysteward import server as kserver
 from keysteward.peer import base as pbase
 from keysteward.table import KeyTable
+from old_names import OLD_VARIABLE_PREFIX
 from test_broker import (
     CLIENT_ARGV,
     SENTINEL,
@@ -156,8 +157,8 @@ def serve_one(path: Path, answer: bytes) -> threading.Thread:
 def client_run(
     path: Path, argv=None, stdout=subprocess.PIPE
 ) -> subprocess.CompletedProcess:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KEY_BROKER")}
-    env["KEY_BROKER_SOCKET"] = str(path)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(OLD_VARIABLE_PREFIX)}
+    env["KEYSTEWARD_SOCKET"] = str(path)
     return subprocess.run(
         argv or [*CLIENT_ARGV, SERVICE],
         stdout=stdout,
@@ -239,7 +240,7 @@ def expand(template: str, base: Dict[str, str]) -> str:
 
 
 def test_the_default_paths_are_pinned(short_dir, monkeypatch):
-    for name in (*GOLDEN["environment"], *GOLDEN["environment_fallback"]):
+    for name in GOLDEN["environment"]:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(short_dir))
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
@@ -252,30 +253,12 @@ def test_the_default_paths_are_pinned(short_dir, monkeypatch):
     assert cli._paths()["pid"] == expand(paths["pid"], base)
 
 
-def test_the_fallback_paths_are_pinned(short_dir, monkeypatch):
-    from keysteward import family
-
-    for name in (*GOLDEN["environment"], *GOLDEN["environment_fallback"]):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("HOME", str(short_dir))
-    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
-    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-    base = {"state": f"{short_dir}/.local/state", "config": f"{short_dir}/.config"}
-    # Only the old family's config exists, so the old family is in force.
-    old_folder = short_dir / ".config" / "key-broker"
-    old_folder.mkdir(parents=True)
-    (old_folder / "config.toml").write_text("")
-    got = family.resolve()
-    assert got.family == "old"
-    assert got.other_config == expand(GOLDEN["fallback_paths"]["config"], base)
-    assert got.socket.value == expand(GOLDEN["fallback_paths"]["socket"], base)
-    assert got.status.value == expand(GOLDEN["fallback_paths"]["status"], base)
-    assert got.pid == expand(GOLDEN["fallback_paths"]["pid"], base)
+def test_the_contract_names_no_fallback_paths_or_variables():
+    assert "fallback_paths" not in GOLDEN
+    assert "environment_fallback" not in GOLDEN
 
 
-@pytest.mark.parametrize(
-    "name", [*GOLDEN["environment"], *GOLDEN["environment_fallback"]]
-)
+@pytest.mark.parametrize("name", GOLDEN["environment"])
 def test_each_environment_variable_name_is_still_read(name):
     text = "".join(path.read_text() for path in SRC.rglob("*.py"))
     assert name in text

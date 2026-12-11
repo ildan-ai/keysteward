@@ -13,9 +13,9 @@ from keysteward import config as cfg
 from keysteward.rotating_log import RotatingLog, rotated_files, status_lines
 from keysteward.service_windows import AuditFile
 
-NOTICE = "key-broker: log rotated; earlier lines are in "
-FAILED = "key-broker: log rotation failed"
-NO_FOLLOW = "key-broker: log rotated but"
+NOTICE = "keysteward: log rotated; earlier lines are in "
+FAILED = "keysteward: log rotation failed"
+NO_FOLLOW = "keysteward: log rotated but"
 
 
 def all_lines(path: Path) -> List[str]:
@@ -29,7 +29,7 @@ def all_lines(path: Path) -> List[str]:
 
 
 def write_many(log: RotatingLog, count: int) -> List[str]:
-    sent = [f"key-broker: request {n:04d} result=ok" for n in range(count)]
+    sent = [f"keysteward: request {n:04d} result=ok" for n in range(count)]
     for line in sent:
         log(line)
     return sent
@@ -80,7 +80,7 @@ def test_the_real_size_is_ten_mebibytes_and_the_windows_audit_file_rotates_there
     assert rotating_log.MAX_BYTES == 10 * 1024 * 1024
     path = tmp_path / "audit.log"
     audit = AuditFile(str(path))
-    line = "key-broker: " + "x" * 1000
+    line = "keysteward: " + "x" * 1000
     for _ in range(10 * 1024 + 400):
         audit(line)
     audit.close()
@@ -91,9 +91,9 @@ def test_the_real_size_is_ten_mebibytes_and_the_windows_audit_file_rotates_there
 def test_the_windows_audit_file_keeps_its_line_ending_and_ascii_replace(tmp_path):
     path = tmp_path / "audit.log"
     audit = AuditFile(str(path))
-    audit("key-broker: café")
+    audit("keysteward: café")
     audit.close()
-    assert path.read_bytes() == b"key-broker: caf?" + os.linesep.encode()
+    assert path.read_bytes() == b"keysteward: caf?" + os.linesep.encode()
 
 
 def test_the_new_file_keeps_the_mode_of_the_file_it_replaces(tmp_path):
@@ -181,13 +181,13 @@ def test_a_failure_to_open_the_new_file_keeps_logging_in_the_renamed_one(
 
 def test_a_stop_between_the_rename_and_the_reopen_loses_no_line(tmp_path):
     path = tmp_path / "broker.log"
-    sent = ["key-broker: before the stop 1", "key-broker: before the stop 2"]
+    sent = ["keysteward: before the stop 1", "keysteward: before the stop 2"]
     path.write_text("\n".join(sent) + "\n")
     os.rename(path, f"{path}.000001")  # the writer stopped right after this
     log = RotatingLog(str(path), max_bytes=200)
-    log("key-broker: after the restart")
+    log("keysteward: after the restart")
     log.close()
-    assert all_lines(path) == sent + ["key-broker: after the restart"]
+    assert all_lines(path) == sent + ["keysteward: after the restart"]
 
 
 def test_numbers_continue_after_a_restart_and_nothing_is_overwritten(tmp_path):
@@ -205,19 +205,19 @@ def test_numbers_continue_after_a_restart_and_nothing_is_overwritten(tmp_path):
 
 def test_a_file_already_past_the_size_rotates_on_the_first_write(tmp_path):
     path = tmp_path / "broker.log"
-    path.write_text("key-broker: old line\n" * 20)
+    path.write_text("keysteward: old line\n" * 20)
     log = RotatingLog(str(path), max_bytes=100)
-    log("key-broker: new line")
+    log("keysteward: new line")
     log.close()
     assert len(rotated_files(str(path))) == 1
-    assert path.read_text().splitlines()[-1] == "key-broker: new line"
+    assert path.read_text().splitlines()[-1] == "keysteward: new line"
 
 
 def test_threads_never_interleave_inside_a_line(tmp_path):
     path = tmp_path / "broker.log"
     log = RotatingLog(str(path), max_bytes=500)
     sent = [
-        f"key-broker: thread {t} line {n:03d} " + "y" * 20
+        f"keysteward: thread {t} line {n:03d} " + "y" * 20
         for t in range(4)
         for n in range(100)
     ]
@@ -240,7 +240,7 @@ def test_threads_never_interleave_inside_a_line(tmp_path):
 
 def test_status_says_nothing_about_a_log_that_has_not_rotated(tmp_path):
     path = tmp_path / "broker.log"
-    path.write_text("key-broker: serving\n")
+    path.write_text("keysteward: serving\n")
     assert status_lines(str(path)) == []
 
 
@@ -277,8 +277,8 @@ def test_the_status_command_prints_the_log_state(tmp_path, monkeypatch, capsys):
     path = tmp_path / "broker.log"
     (tmp_path / "broker.log.000001").write_bytes(b"a" * 100)
     path.write_bytes(b"b" * 100)
-    monkeypatch.setenv("KEY_BROKER_LOG", str(path))
-    monkeypatch.setenv("KEY_BROKER_STATUS", str(tmp_path / "no-such-status"))
+    monkeypatch.setenv("KEYSTEWARD_LOG", str(path))
+    monkeypatch.setenv("KEYSTEWARD_STATUS", str(tmp_path / "no-such-status"))
     assert cli.status() == 2
     assert (
         f"log: 1 rotated file(s), 0.0 MiB in all, at {path}" in capsys.readouterr().out
@@ -301,7 +301,7 @@ print("stray stdout after rotation", flush=True)
 
 
 def run_child(path: Path, stderr_target, **kw):
-    env = {**os.environ, "KEY_BROKER_LOG": str(path)}
+    env = {**os.environ, "KEYSTEWARD_LOG": str(path)}
     return subprocess.run(
         [sys.executable, "-I", "-c", CHILD],
         stdin=subprocess.DEVNULL,
@@ -319,8 +319,8 @@ def test_the_daemon_rotates_the_file_start_gave_it_as_stderr(tmp_path):
         done = run_child(path, target)
     assert done.returncode == 0
     assert rotated_files(str(path))
-    lines = [x for x in all_lines(path) if x.startswith("key-broker: line")]
-    assert lines == [f"key-broker: line {n:02d}" for n in range(30)]
+    lines = [x for x in all_lines(path) if x.startswith("keysteward: line")]
+    assert lines == [f"keysteward: line {n:02d}" for n in range(30)]
 
 
 def test_stray_output_follows_the_active_file_after_a_rotation(tmp_path):
@@ -337,14 +337,14 @@ def test_a_daemon_run_with_stderr_elsewhere_does_not_rotate_the_log_file(
 ):
     path = tmp_path / "broker.log"
     path.write_text("")
-    monkeypatch.setenv("KEY_BROKER_LOG", str(path))
+    monkeypatch.setenv("KEYSTEWARD_LOG", str(path))
     assert daemon._own_log() is None
 
 
 def test_the_daemon_and_start_name_the_same_log_file(tmp_path, monkeypatch):
-    monkeypatch.setenv("KEY_BROKER_LOG", str(tmp_path / "x.log"))
+    monkeypatch.setenv("KEYSTEWARD_LOG", str(tmp_path / "x.log"))
     assert cli._paths()["log"] == cfg.log_path() == str(tmp_path / "x.log")
-    monkeypatch.delenv("KEY_BROKER_LOG")
+    monkeypatch.delenv("KEYSTEWARD_LOG")
     assert cli._paths()["log"] == cfg.log_path()
 
 
@@ -354,13 +354,13 @@ def test_output_written_to_the_file_by_another_descriptor_counts_toward_the_size
     """A traceback written straight to stderr must not let the file outgrow the size."""
     path = tmp_path / "broker.log"
     log = RotatingLog(str(path), max_bytes=200)
-    log("key-broker: first")
+    log("keysteward: first")
     with open(path, "ab") as stray:
         stray.write(b"stray line from a library\n" * 20)
-    log("key-broker: second")
+    log("keysteward: second")
     log.close()
     assert len(rotated_files(str(path))) == 1
-    assert path.read_text().splitlines()[-1] == "key-broker: second"
+    assert path.read_text().splitlines()[-1] == "keysteward: second"
     assert all_lines(path).count("stray line from a library") == 20
 
 

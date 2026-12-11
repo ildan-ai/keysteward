@@ -27,7 +27,7 @@ mac_only = pytest.mark.skipif(sys.platform != "darwin", reason="macOS only")
 @pytest.fixture
 def instance(short_dir, monkeypatch):
     path = str(short_dir / "x" / "b.sock")
-    monkeypatch.setenv("KEY_BROKER_SOCKET", path)
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", path)
     return path
 
 
@@ -51,7 +51,7 @@ def test_a_refusing_check_never_shows_a_value(mach_setup, instance):
             client_mach.fetch("gamma", check=lambda words: "pid")
     finally:
         setup.stop()
-    assert str(raised.value) == "the answer did not come from the key broker (pid)"
+    assert str(raised.value) == "the answer did not come from keysteward (pid)"
     assert SENTINEL not in str(raised.value)
 
 
@@ -71,8 +71,8 @@ def test_a_refusal_code_becomes_its_stderr_line(mach_setup, instance):
             client_mach.fetch("gamma", check=lambda words: None)
     finally:
         setup.stop()
-    assert str(unknown.value) == "key broker refused the request (unknown-service)"
-    assert str(refused.value) == "key broker refused the request (peer-refused)"
+    assert str(unknown.value) == "keysteward refused the request (unknown-service)"
+    assert str(refused.value) == "keysteward refused the request (peer-refused)"
 
 
 @mac_only
@@ -193,7 +193,7 @@ def test_a_refused_hello_never_sends_the_request(instance):
             )
     finally:
         fake.stop()
-    assert str(raised.value) == "the answer did not come from the key broker (pid)"
+    assert str(raised.value) == "the answer did not come from keysteward (pid)"
     assert fake.ids == [mach.MSG_HELLO]
     assert all(b"secret" not in data for data in fake.inline)
 
@@ -211,7 +211,7 @@ def test_a_refused_get_never_shows_the_made_up_value(instance):
             client_mach.fetch("gamma", kernel=kernel, check=lambda words: "program")
     finally:
         fake.stop()
-    assert str(raised.value) == "the answer did not come from the key broker (program)"
+    assert str(raised.value) == "the answer did not come from keysteward (program)"
     assert "made-up" not in str(raised.value)
 
 
@@ -359,6 +359,6 @@ def test_a_missing_kernel_function_is_one_stderr_line_from_the_client(
         )
 
     monkeypatch.setattr(mach, "Mach", boom)
-    monkeypatch.setenv("KEY_BROKER_SOCKET", "/nonexistent/sock")
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", "/nonexistent/sock")
     with pytest.raises(RuntimeError, match="needs mach_msg"):
         client_mach.fetch("alpha")

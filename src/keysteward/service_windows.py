@@ -129,7 +129,7 @@ def make_loader(
         if stand_in is not None:
             load_stand_in(table, config.services, stand_in)
             audit(
-                "key-broker: serving STAND-IN values; nothing was read from 1Password"
+                "keysteward: serving STAND-IN values; nothing was read from 1Password"
             )
             return
         read_keys(config, table, make_op_checker("", "win32", win))
@@ -163,7 +163,7 @@ def build(
         )
     else:
         verifier = RefuseAll(NOT_MEASURED)
-        audit(f"key-broker: serving nobody: {NOT_MEASURED}")
+        audit(f"keysteward: serving nobody: {NOT_MEASURED}")
     table = KeyTable()
     sink = AuditSink(audit)
     clock = elapsed or make_elapsed(time.time, time.monotonic)
@@ -229,18 +229,18 @@ def run(
         server, table = build(win, config, environ=env, audit=audit)
         server.bind()
     except BrokerError as exc:
-        audit(f"key-broker: {exc}")
+        audit(f"keysteward: {exc}")
         audit.close()
         return 2
     heartbeat = beat_writer(cfg.status_path(), time.time, table.names, server.cap_at)
-    audit(f"key-broker: listening on {cfg.socket_path(config)}")
+    audit(f"keysteward: listening on {cfg.socket_path(config)}")
     try:
         while not stop_requested():
             heartbeat()
             sleep(1.0)
     finally:
         server.stop()
-        audit("key-broker: stopped")
+        audit("keysteward: stopped")
         audit.close()
     return 0
 

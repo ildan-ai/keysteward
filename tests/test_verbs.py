@@ -1,9 +1,9 @@
-"""The verb is always argv[1], the five aliases match their verbs, and `service` is Windows only.
+"""The verb is always argv[1], `keysteward` is the only console script, and `service`
+is Windows only.
 
-An alias and the verb it names run the same code, so on every path except `--help`
-they print the same stdout and stderr and exit with the same code. An option in front
-of the verb is a usage error and never runs the verb. On macOS and Linux nothing can
-install a service.
+Each verb prints the stated lines and exits with the stated code. An option in front
+of the verb is a usage error and never runs the verb. A name that was a console
+script before 3.0.0 is not a verb. On macOS and Linux nothing can install a service.
 """
 
 import json
@@ -20,36 +20,22 @@ import pytest
 
 from keysteward import cli
 from keysteward import config as cfg
+from old_names import OLD_SCRIPTS, OLD_VARIABLE_PREFIX
 from test_broker import FIVE, REPO, SRC, write_config
 from transport import socket_transport_only
 
 GOLDEN = json.loads((Path(__file__).parent / "golden" / "contract.json").read_text())
 SERVICE = "ALPHA_API_KEY"
 WINDOWS_LINE = "keysteward: service is available on Windows only"
-GET_USAGE = "usage: key-broker-get <SERVICE>"
+GET_USAGE = "usage: keysteward get <SERVICE>"
 REQUEST_USAGE = (
-    "usage: key-broker-request <SERVICE> <METHOD> <PATH> [--header NAME:VALUE]...\n"
-    "       key-broker-request --mode <SERVICE>"
+    "usage: keysteward request <SERVICE> <METHOD> <PATH> [--header NAME:VALUE]...\n"
+    "       keysteward request --mode <SERVICE>"
 )
 VERBS = ("start", "stop", "status", "check", "get", "request", "launcher", "service")
 
 with open(REPO / "pyproject.toml", "rb") as fh:
     SCRIPTS = tomllib.load(fh)["project"]["scripts"]
-
-ALIAS_OF = {
-    "get": "key-broker-get",
-    "request": "key-broker-request",
-    "start": "key-broker-start",
-    "stop": "key-broker-stop",
-    "status": "key-broker-status",
-}
-
-
-def alias_argv(verb: str, args):
-    """The console script's entry, run the way its installed link runs it."""
-    module, _, function = SCRIPTS[ALIAS_OF[verb]].partition(":")
-    code = f"from {module} import {function}; {function}()"
-    return [sys.executable, "-I", "-c", code, *args]
 
 
 def verb_argv(verb: str, args):
@@ -61,7 +47,7 @@ def child_env(home: Path, extra=None, marked=False):
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith(("KEY_BROKER", "KEYSTEWARD"))
+        if not k.startswith((OLD_VARIABLE_PREFIX, "KEYSTEWARD"))
     }
     for name in cfg.BUILTIN_AGENT_MARKERS:
         env.pop(name, None)
@@ -83,27 +69,8 @@ def run(argv, env, stdin=subprocess.DEVNULL):
     return done.returncode, done.stdout, done.stderr
 
 
-USAGE_NAMES = (
-    (b"usage: keysteward get ", b"usage: key-broker-get "),
-    (b"usage: keysteward request ", b"usage: key-broker-request "),
-    (b"       keysteward request --mode", b"       key-broker-request --mode"),
-)
-
-
-def same_program_name(result):
-    """The verb's stderr with the program name in its usage lines set to the alias's."""
-    code, out, err = result
-    for old, new in USAGE_NAMES:
-        err = err.replace(old, new)
-    return code, out, err
-
-
-def both(verb, args, home, extra=None, marked=False):
-    env = child_env(home, extra, marked)
-    return (
-        run(alias_argv(verb, args), env),
-        run(verb_argv(verb, args), env),
-    )
+def one(verb, args, home, extra=None, marked=False):
+    return run(verb_argv(verb, args), child_env(home, extra, marked))
 
 
 # (verb, arguments, environment additions, marked, exit codes that are right)
@@ -148,53 +115,45 @@ CASES = [
 
 
 @pytest.mark.parametrize("verb,args,extra,marked,codes", CASES)
-def test_an_alias_and_its_verb_match_on_every_stream_and_the_exit_code(
-    short_dir, verb, args, extra, marked, codes
-):
+def test_a_verb_exits_with_the_stated_code(short_dir, verb, args, extra, marked, codes):
     extra = {
         k: str(short_dir / "none.sock") if v == "SOCK" else v for k, v in extra.items()
     }
-    alias, plain = both(verb, args, short_dir, extra, marked)
-    assert alias[0] in codes, alias
-    assert alias == same_program_name(plain)
+    code, out, err = one(verb, args, short_dir, extra, marked)
+    assert code in codes, (code, out, err)
     # A table of crashes would match too: the refusal is the one the cases name.
-    assert b"Traceback" not in alias[2]
+    assert b"Traceback" not in err
 
 
-def test_the_table_names_every_alias_and_every_verb_it_runs():
-    assert sorted({case[0] for case in CASES}) == sorted(ALIAS_OF)
-    assert set(ALIAS_OF.values()) <= set(SCRIPTS)
-    for alias, target in ((a, SCRIPTS[a]) for a in ALIAS_OF.values()):
-        assert re.fullmatch(r"keysteward\.\w+:\w+", target), alias
-
-
-def test_the_only_difference_is_the_program_name_in_a_usage_line(short_dir):
-    # The verb's usage lines name the verb, as they did in the first release; the
-    # alias lines are frozen. Nothing else about the two forms differs.
-    alias, plain = both("get", [], short_dir)
-    assert alias[2] == (GET_USAGE + "\n").encode()
-    assert plain[2] == b"usage: keysteward get <SERVICE>\n"
-    alias, plain = both("request", [], short_dir)
-    assert alias[2] == (REQUEST_USAGE + "\n").encode()
-    assert plain[2] == (
-        b"usage: keysteward request <SERVICE> <METHOD> <PATH> [--header NAME:VALUE]...\n"
-        b"       keysteward request --mode <SERVICE>\n"
+def test_the_table_names_every_verb_that_has_a_script_entry():
+    assert sorted({case[0] for case in CASES}) == sorted(
+        ["get", "request", "start", "stop", "status"]
     )
-    assert alias[2] != plain[2] and alias[2] == same_program_name(plain)[2]
-    # The helper changes nothing outside a usage line.
-    other = (2, b"keysteward get\n", b"key broker refused the request (busy)\n")
-    assert same_program_name(other) == other
 
 
-def test_a_mode_query_with_a_config_matches(short_dir):
+def test_the_usage_lines_name_the_verb(short_dir):
+    assert one("get", [], short_dir)[2] == (GET_USAGE + "\n").encode()
+    assert one("request", [], short_dir)[2] == (REQUEST_USAGE + "\n").encode()
+
+
+def test_keysteward_is_the_only_console_script():
+    assert SCRIPTS == {"keysteward": "keysteward.cli:main"}
+
+
+@pytest.mark.parametrize("name", OLD_SCRIPTS)
+def test_a_name_that_was_a_console_script_is_not_a_verb(short_dir, name):
+    code, out, err = one(name, ["x"], short_dir)
+    assert code == 2 and out == b"" and err.startswith(b"usage: keysteward ")
+
+
+def test_a_mode_query_with_a_config_succeeds(short_dir):
     folder = short_dir / "cfg"
     folder.mkdir(mode=0o700)
     path = write_config(folder)
-    alias, plain = both(
+    code, out, err = one(
         "request", ["--mode", FIVE[0]], short_dir, {"KEYSTEWARD_CONFIG": str(path)}
     )
-    assert alias[0] == 0 and alias[1] == b"get\n"
-    assert alias == same_program_name(plain)
+    assert code == 0 and out == b"get\n"
 
 
 def serve_many(path: Path, answer: bytes, count: int) -> threading.Thread:
@@ -226,20 +185,15 @@ def serve_many(path: Path, answer: bytes, count: int) -> threading.Thread:
     ],
 )
 @pytest.mark.parametrize("flags", [[], ["--error-format", "json"]])
-def test_get_matches_its_alias_against_a_stand_in_daemon(
-    short_dir, answer, code, flags
-):
+def test_get_against_a_stand_in_daemon(short_dir, answer, code, flags):
     sock = short_dir / "s.sock"
-    serve_many(sock, answer, 2)
-    alias, plain = both(
-        "get", [*flags, SERVICE], short_dir, {"KEYSTEWARD_SOCKET": str(sock)}
-    )
-    assert alias[0] == code
-    assert alias == same_program_name(plain)
+    serve_many(sock, answer, 1)
+    got = one("get", [*flags, SERVICE], short_dir, {"KEYSTEWARD_SOCKET": str(sock)})
+    assert got[0] == code
     if code == 0:
-        assert alias[1] != b""
+        assert got[1] != b""
     else:
-        assert alias[1] == b"" and alias[2] != b""
+        assert got[1] == b"" and got[2] != b""
 
 
 # ---- the verb is argv[1] ----
@@ -324,16 +278,7 @@ def test_help_and_the_contract_version_still_work(short_dir, flag):
     assert code == 0 and err == b""
     assert out.decode().startswith("usage: keysteward ")
     code, out, err = run(verb_argv("--contract-version", []), child_env(short_dir))
-    assert (code, out, err) == (0, b"1\n", b"")
-
-
-def test_the_alias_help_lines_are_unchanged(short_dir):
-    for verb, text in (("get", GET_USAGE), ("request", REQUEST_USAGE)):
-        code, out, err = run(alias_argv(verb, ["--help"]), child_env(short_dir))
-        assert (code, out.decode().rstrip("\n"), err) == (0, text, b"")
-    for verb in ("start", "stop", "status"):
-        code, out, err = run(alias_argv(verb, ["--help"]), child_env(short_dir))
-        assert (code, out, err) == (0, f"usage: key-broker-{verb}\n".encode(), b"")
+    assert (code, out, err) == (0, b"2\n", b"")
 
 
 # ---- service ----
@@ -443,5 +388,4 @@ def test_the_contract_document_says_where_the_verb_goes_and_what_service_does():
     text = (REPO / "docs" / "contract.md").read_text()
     assert f"`{WINDOWS_LINE}`" in text
     assert "A command line that puts an option before the verb is a usage error" in text
-    for name in ALIAS_OF.values():
-        assert f"`{name}`" in text
+    assert "Contract version: 2" in text

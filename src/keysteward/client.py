@@ -1,15 +1,14 @@
 """The client contract: ask the broker for one key, as a sanctioned tool.
 
-    key-broker-get <SERVICE>        (also: keysteward get <SERVICE>)
+    keysteward get <SERVICE>
 
 Writes the key to stdout with no newline and exits 0. On any failure it writes
 one line to stderr, never a value, and exits non-zero. It refuses to write when
 stdout is a terminal, so a key never lands on a scrolling screen. It holds no
 key logic: the broker decides who may read what, by the peer check.
 
-The socket is $KEYSTEWARD_SOCKET (fallback name $KEY_BROKER_SOCKET), else the
-`socket` field of the broker config at the path the resolver names, else the
-default under the resolved family's state folder. A config file that
+The socket is $KEYSTEWARD_SOCKET, else the `socket` field of the config at the
+path the resolver names, else the default under the state folder. A config file that
 exists but cannot be opened, read or parsed, or that the broker would refuse as
 untrusted (a path or an owner another account controls), is a refusal, never a
 reason to try another socket. On macOS the request goes to a Mach service named after the
@@ -56,8 +55,8 @@ REQUEST_REFUSED = (
 )
 
 TIMEOUT_SECONDS = 8
-START_HINT = "key broker is not running; start it in a terminal with key-broker-start"
-UNREADABLE = "key broker sent an unreadable answer"
+START_HINT = "keysteward is not running; start it in a terminal with keysteward start"
+UNREADABLE = "keysteward sent an unreadable answer"
 TERMINAL_LINE = "refusing to print a key to a terminal"
 CODES = (
     "unknown-service",
@@ -78,10 +77,10 @@ def _error_for_code(code: object) -> ClientError:
     """The typed error for one broker answer code, or an unreadable answer."""
     if code in RESTART_CODES:
         return NoUsableKey(
-            f"key broker holds no usable key ({code}); {START_HINT}", str(code)
+            f"keysteward holds no usable key ({code}); {START_HINT}", str(code)
         )
     if isinstance(code, str) and code in CODES:
-        return Refused(f"key broker refused the request ({code})", code)
+        return Refused(f"keysteward refused the request ({code})", code)
     return Unreadable(UNREADABLE)
 
 
@@ -105,7 +104,7 @@ def socket_path() -> str:
     except (FileNotFoundError, NoConfigFile):
         configured = None
     except BrokerError as exc:
-        raise RuntimeError(f"key broker config unusable: {exc}") from None
+        raise RuntimeError(f"keysteward config unusable: {exc}") from None
     if isinstance(configured, str):
         return config.pipe_name(configured, "socket") if on_windows else configured
     return config.default_socket_path()
@@ -165,7 +164,7 @@ def request(
     return send(service, method, path, headers, body, win=win)
 
 
-def main(argv: List[str], prog: str = "key-broker-get") -> int:
+def main(argv: List[str], prog: str = "keysteward get") -> int:
     parsed = split_error_format(argv)
     if parsed is None:
         say_failure("usage", 2, f"usage: {prog} <SERVICE>")
@@ -191,10 +190,3 @@ def main(argv: List[str], prog: str = "key-broker-get") -> int:
     sys.stdout.write(value)
     sys.stdout.flush()
     return 0
-
-
-def console_main() -> None:
-    if sys.argv[1:] in (["--help"], ["-h"]):
-        print("usage: key-broker-get <SERVICE>")
-        sys.exit(0)
-    sys.exit(main(sys.argv[1:]))

@@ -223,8 +223,8 @@ def test_a_squatter_is_refused_in_each_session(
         timeout=60,
     )
     assert done.stdout.splitlines() == [
-        "get refused the answer did not come from the key broker (command)",
-        "request refused the answer did not come from the key broker (command)",
+        "get refused the answer did not come from keysteward (command)",
+        "request refused the answer did not come from keysteward (command)",
     ]
     # The holder saw the request path's hello and nothing else of it.
     ids = record.read_text().split()

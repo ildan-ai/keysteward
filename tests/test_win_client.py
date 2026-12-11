@@ -31,7 +31,7 @@ from winfakes import (
 def windows_platform(monkeypatch):
     monkeypatch.setattr(cfg, "PLATFORM", "win32")
     # These tests may run inside an agent session, which would refuse every start.
-    for name in ("KEY_BROKER_SOCKET", "KEY_BROKER_CONFIG", "CLAUDECODE", "OPENCODE"):
+    for name in ("KEYSTEWARD_SOCKET", "KEYSTEWARD_CONFIG", "CLAUDECODE", "OPENCODE"):
         monkeypatch.delenv(name, raising=False)
     # No config file on this host: the default pipe name applies.
     monkeypatch.setattr(
@@ -287,9 +287,8 @@ def test_get_on_windows_exits_15_with_one_line_naming_the_proxy(capsys):
 
 def test_the_windows_start_hint_names_the_only_program_the_service_accepts():
     # The service takes load and stop only from the installed `keysteward` entry,
-    # so a hint naming key-broker-start sends the user to a refusal.
+    # so a hint naming keysteward start sends the user to a refusal.
     assert "keysteward start" in cw.START_HINT
-    assert "key-broker-start" not in cw.START_HINT
 
 
 def test_a_running_service_with_no_key_is_not_reported_as_not_running():
@@ -300,8 +299,8 @@ def test_a_running_service_with_no_key_is_not_reported_as_not_running():
     assert "keysteward start" in str(caught.value)
 
 
-def test_the_stable_get_name_refuses_the_same_way(capsys):
-    assert client.main(["alpha"], prog="key-broker-get") == 15
+def test_get_refuses_the_same_way_under_its_verb_name(capsys):
+    assert client.main(["alpha"], prog="keysteward get") == 15
     assert capsys.readouterr().err.strip() == client.PROXY_ONLY
 
 
@@ -315,7 +314,7 @@ def test_get_with_the_wrong_arguments_is_still_a_usage_error(capsys):
 )
 def test_get_on_the_other_systems_exits_ten_with_no_broker(monkeypatch, capsys):
     monkeypatch.setattr(cfg, "PLATFORM", "darwin")
-    monkeypatch.setenv("KEY_BROKER_SOCKET", "/nonexistent/sock")
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", "/nonexistent/sock")
     monkeypatch.setattr("sys.stdout.isatty", lambda: False, raising=False)
     assert client.main(["alpha"]) == 10
     assert client.START_HINT in capsys.readouterr().err
@@ -325,9 +324,9 @@ def test_get_on_the_other_systems_exits_ten_with_no_broker(monkeypatch, capsys):
 
 
 def test_a_pipe_override_in_the_environment_must_be_inside_the_pipe_folder(monkeypatch):
-    monkeypatch.setenv("KEY_BROKER_SOCKET", r"\\.\pipe\other")
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", r"\\.\pipe\other")
     assert client.socket_path() == r"\\.\pipe\other"
-    monkeypatch.setenv("KEY_BROKER_SOCKET", r"C:\elsewhere\sock")
+    monkeypatch.setenv("KEYSTEWARD_SOCKET", r"C:\elsewhere\sock")
     with pytest.raises(BrokerError, match="pipe name inside"):
         client.socket_path()
 
@@ -507,7 +506,7 @@ def test_start_with_a_bad_config_says_why_and_asks_nothing(
 ):
     config_file.write_text("services = []\n")
     code, _, err, win = run_cli(monkeypatch, FakeClientPipe(b""), ["start"], capsys)
-    assert code == 1 and "key-broker:" in err
+    assert code == 1 and "keysteward:" in err
     assert win.opened == []
 
 

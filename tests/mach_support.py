@@ -455,7 +455,7 @@ CLIENT_PRELUDE = (
     "import sys; sys.path.insert(0, " + repr(str(REPO / "src")) + "); "
     "from keysteward import client, client_mach; "
     "client_mach.default_check = lambda: (lambda words: None); "
-    "client.console_main()"
+    "sys.exit(client.main(sys.argv[1:]))"
 )
 
 
