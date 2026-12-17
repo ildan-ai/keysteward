@@ -1,6 +1,7 @@
 """The log rotates by size, keeps every line, and `status` reports what it holds."""
 
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -16,6 +17,12 @@ from keysteward.service_windows import AuditFile
 NOTICE = "keysteward: log rotated; earlier lines are in "
 FAILED = "keysteward: log rotation failed"
 NO_FOLLOW = "keysteward: log rotated but"
+STAMPED = re.compile(r"^(keysteward:) \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ", re.M)
+
+
+def unstamped(line: str) -> str:
+    """The log's own notices carry a time after the prefix; drop it to compare the text."""
+    return STAMPED.sub(r"\1 ", line)
 
 
 def all_lines(path: Path) -> List[str]:
@@ -25,7 +32,11 @@ def all_lines(path: Path) -> List[str]:
     lines = []
     for one in files:
         lines.extend(one.read_text().splitlines())
-    return [line for line in lines if not line.startswith((NOTICE, FAILED, NO_FOLLOW))]
+    return [
+        line
+        for line in lines
+        if not unstamped(line).startswith((NOTICE, FAILED, NO_FOLLOW))
+    ]
 
 
 def write_many(log: RotatingLog, count: int) -> List[str]:
@@ -62,7 +73,8 @@ def test_each_rotation_says_where_the_earlier_lines_went(tmp_path):
     log = RotatingLog(str(path), max_bytes=150)
     write_many(log, 30)
     log.close()
-    assert path.read_text().startswith(NOTICE + "broker.log.0000")
+    assert unstamped(path.read_text()).startswith(NOTICE + "broker.log.0000")
+    assert STAMPED.match(path.read_text())
 
 
 def test_a_rotated_file_is_never_deleted(tmp_path):
@@ -123,9 +135,9 @@ def test_a_failed_rename_keeps_logging_and_says_so_once(tmp_path, monkeypatch):
     log.close()
     assert rotated_files(str(path)) == []
     text = path.read_text()
-    assert text.count(FAILED) == 1
+    assert unstamped(text).count(FAILED) == 1
     assert "PermissionError" in text
-    assert [x for x in text.splitlines() if not x.startswith(FAILED)] == sent
+    assert [x for x in text.splitlines() if not unstamped(x).startswith(FAILED)] == sent
 
 
 def test_a_failed_rotation_is_tried_again_after_another_file_of_lines(
@@ -319,8 +331,13 @@ def test_the_daemon_rotates_the_file_start_gave_it_as_stderr(tmp_path):
         done = run_child(path, target)
     assert done.returncode == 0
     assert rotated_files(str(path))
-    lines = [x for x in all_lines(path) if x.startswith("keysteward: line")]
+    lines = [
+        unstamped(x)
+        for x in all_lines(path)
+        if unstamped(x).startswith("keysteward: line")
+    ]
     assert lines == [f"keysteward: line {n:02d}" for n in range(30)]
+    assert all(STAMPED.match(x) for x in all_lines(path) if "line " in x)
 
 
 def test_stray_output_follows_the_active_file_after_a_rotation(tmp_path):

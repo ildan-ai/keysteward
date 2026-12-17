@@ -33,6 +33,15 @@ The launcher runs the tool under `python -I`, so a tool that relied on its own f
 
 A listed Python tool counts only when its interpreter runs isolated: `-I`, or `-E -s -P` together (`-E` alone is refused). Give the tool the first line `#!/usr/bin/env -S python3 -I`, or the full path of an interpreter followed by `-I`. Isolated mode keeps the user's site folder (a `.pth` file there runs code) and the tool's own folder (a file there can shadow a standard module) off the import path. Any other flag before the script, `-W -I` included, is refused before this check.
 
+Start the tool as a script, by its absolute path, and nothing else:
+
+- `python -m tool` is refused: `-m` is a flag that runs other code, and no script path is named. Run the script file, `python3 -I /path/to/tool`, or run it by its first line, `/path/to/tool`.
+- `python -c "..."` is refused for the same reason. Put the code in the listed script.
+- Any `PYTHON*` variable except `PYTHONUNBUFFERED` and `PYTHONDONTWRITEBYTECODE` is refused, `PYTHONPATH` above all, on any process in the chain from the caller to the listed program. Unset it before the start, in the shell that runs the tool and in any launcher script above it. Isolated mode ignores such a variable inside the tool, but the check refuses it before the tool runs.
+- A relative script path is not matched; give the absolute path.
+
+If the tool still counts as unlisted, the log line for the refused request says why (see "If a request is refused").
+
 The interpreter must also be one the broker trusts: either a path you list in `interpreters` in the config (below), or an install under the system folders `/opt/homebrew`, `/usr/local`, `/usr/bin`, `/bin`, the python.org framework and the Command Line Tools. Both the file the kernel ran and the path it was started as (`env python3` finds it through your `PATH`) are held to that rule, so a venv put first on `PATH` is refused. A venv is accepted only when its exact path is in `interpreters`; an unlisted venv is refused even inside a system folder. A Python process that is not the listed script, such as a child the listed script starts, is not held to this. On macOS, a listed tool run by another interpreter (bash, sh, zsh, dash, node, ruby, perl) counts only when that interpreter's file is in the same folders, owned by you or root and writable by no one else: a program of the caller's own, given an interpreter's name, is refused. A zsh tool must also be started with `-f`, so its startup files are not read (first line `#!/bin/zsh -f`).
 
 ## 2. Write a config
@@ -203,7 +212,24 @@ The `XDG_CONFIG_HOME` and `XDG_STATE_HOME` variables move the defaults.
 
 ## If a request is refused
 
-On Linux the broker's log line for a refused request ends with `why=` and one word. Each word and its fix:
+The caller always gets only `peer-refused`. The broker's log line for a refused request ends with `why=` and one word, on macOS and on Linux. The word never names an argument, a variable, a path or a value. On macOS the words are:
+
+| `why=` | Meaning and fix |
+|---|---|
+| `interpreter-flag` | An interpreter was started with a flag that runs other code, such as `-m` or `-c`. Run the listed script file by its absolute path. |
+| `not-isolated` | A listed Python tool was started without `-I` (or `-E -s -P`), or a listed zsh tool without `-f`. Put the flag on the tool's first line. |
+| `interpreter-untrusted` | The interpreter is not one the broker trusts: outside the system folders and not in `interpreters`, in a venv that is not listed, or writable by someone else. List its exact path in `interpreters`. |
+| `script-path` | The tool was named by a relative path. Run it by its absolute path. |
+| `login-shell` | The tool was run by a login shell (a first argument that starts with a dash). Run it from a plain shell. |
+| `env` | A process in the chain carries an injection variable, such as `PYTHONPATH`, `DYLD_*` or `LD_*`. Unset it. |
+| `not-listed` | No process in the chain from the caller up is a listed program. Check the path in the config, and that the program is run by that path. |
+| `unreadable` | The kernel hid a process fact from the broker, or the caller changed while the broker read it. |
+| `depth` | The chain from the caller to the listed program is longer than the broker looks. |
+| `pid-race` | The caller or an ancestor changed identity while the broker read it. Run the tool again. |
+
+Every line the service writes to its log starts with `keysteward: ` and then a UTC time such as `1970-01-01T00:00:00Z`. An audit line already carries its own time after `audit ` and is unchanged. When the password manager fails at start, the log line says `op inject failed with status N` and then `op said:` with the words of its error that are on a fixed list (the names in your config are shown as they are); any other word shows as `?`, so no value that op returned reaches the log. For the full text, run `op` yourself in a terminal.
+
+On Linux the words are:
 
 | `why=` | Meaning and fix |
 |---|---|

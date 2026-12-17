@@ -5,12 +5,12 @@ from __future__ import annotations
 from typing import Dict
 
 from keysteward.backends.base import PLAIN_TOKEN
+from keysteward.backends.op_error import KEY_FIELD, describe
 from keysteward.config import Config
 from keysteward.errors import BrokerError
 from keysteward.runners.base import OpRunner
 from keysteward.table import KeyTable
 
-KEY_FIELD = "credential"
 # A person approves the read, so it is bounded loosely.
 READ_TIMEOUT_SECONDS = 300
 
@@ -19,7 +19,8 @@ def read_keys(config: Config, table: KeyTable, runner: OpRunner) -> None:
     """One `op inject` call reads every item, so one approval covers all of them.
 
     The template holds references, never values, and goes in on stdin. A failure
-    names a service only when op's error text does; the text is never echoed.
+    shows op's error only as words from a closed list (see `op_error`), so the
+    text can name a service and carries no value that op returned.
     """
     template = "".join(
         f"{name}={{{{ op://{config.vault}/{name}/{KEY_FIELD} }}}}\n"
@@ -28,8 +29,8 @@ def read_keys(config: Config, table: KeyTable, runner: OpRunner) -> None:
     account = ["--account", config.account] if config.account else []
     result = runner.run(["inject", *account], template.encode(), READ_TIMEOUT_SECONDS)
     if result.returncode != 0:
-        named = [n for n in config.services if n.encode() in result.stderr]
-        suffix = f"; names in its error: {', '.join(named)}" if named else ""
+        said = describe(config, result.stderr, result.stdout)
+        suffix = f"; op said: {said}" if said else ""
         raise BrokerError(f"op inject failed with status {result.returncode}{suffix}")
     found: Dict[str, bytes] = {}
     # Split on the line feed only: `splitlines` would also eat a carriage return

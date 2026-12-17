@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import re
 import signal
 import sys
 import threading
@@ -19,7 +20,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 from keysteward import config as cfg
-from keysteward.audit import beat_writer, make_elapsed
+from keysteward.audit import beat_writer, make_elapsed, utc_stamp
 from keysteward.backends.onepassword import read_keys
 from keysteward.backends.standin import load_stand_in, stand_in_value
 from keysteward.errors import BrokerError
@@ -86,7 +87,14 @@ def _send_ready_on_fd() -> None:
 _sink: Optional[RotatingLog] = None
 
 
+_AUDIT_LINE = re.compile(r"audit \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ")
+
+
 def _log(line: str) -> None:
+    # An audit line already carries its own time, and readers match its start, so
+    # it is written as it is. Every other line gets the time after the prefix.
+    if not _AUDIT_LINE.match(line):
+        line = f"{utc_stamp()} {line}"
     if _sink is not None:
         _sink(f"keysteward: {line}")
     else:

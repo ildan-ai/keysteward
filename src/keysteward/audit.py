@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from typing import Any, Callable, Dict, List, Optional
+
+
+def utc_stamp() -> str:
+    """The time of a log line, in UTC to the second."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 def make_elapsed(
