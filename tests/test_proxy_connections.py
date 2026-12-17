@@ -21,6 +21,7 @@ from test_read_limits import (
     good_status,
     serve_in_process,
     start_in_process,
+    unstamped,
     without_launcher_line,
 )
 from test_request_client import GOOD, run
@@ -446,7 +447,7 @@ def test_the_daemon_log_line_names_the_ceiling(monkeypatch, short_dir, capsys):
     assert code == 0
     logged = [
         text
-        for text in capsys.readouterr().err.splitlines()
+        for text in unstamped(capsys.readouterr().err).splitlines()
         if text.startswith("keysteward: limits ")
     ]
     assert logged == [
@@ -462,7 +463,7 @@ def test_the_daemon_logs_the_default_ceiling(monkeypatch, short_dir, capsys):
     assert code == 0
     logged = [
         text
-        for text in capsys.readouterr().err.splitlines()
+        for text in unstamped(capsys.readouterr().err).splitlines()
         if text.startswith("keysteward: limits ")
     ]
     assert logged[0].endswith("proxy_connections=8")

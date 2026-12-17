@@ -215,7 +215,7 @@ def test_a_too_large_value_stops_start_and_the_daemon_before_any_backend_call(
     backend = Backend(monkeypatch)
     capsys.readouterr()
     assert daemon.main(["--config", str(config)]) == 2
-    assert capsys.readouterr().err == f"keysteward: {message}\n"
+    assert unstamped(capsys.readouterr().err) == f"keysteward: {message}\n"
     assert backend.calls == []
 
 
@@ -735,6 +735,16 @@ def test_start_marks_only_the_key_the_file_sets(short_dir, monkeypatch):
     ) in events
 
 
+def unstamped(text: str) -> str:
+    """A service log line without the time after its prefix, to compare its text."""
+    return re.sub(
+        r"^keysteward: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ",
+        "keysteward: ",
+        text,
+        flags=re.M,
+    )
+
+
 DEFAULT_LOG_LINE = (
     "keysteward: limits reads_per_hour=600 "
     "reads_per_service_per_minute=12 source=default,default proxy_connections=8"
@@ -766,7 +776,7 @@ def test_the_daemon_logs_one_limits_line(
     assert code == 0
     logged = [
         text
-        for text in capsys.readouterr().err.splitlines()
+        for text in unstamped(capsys.readouterr().err).splitlines()
         if text.startswith("keysteward: limits ")
     ]
     assert logged == [expected]
@@ -783,7 +793,7 @@ def test_a_value_of_the_sentinel_kind_reaches_neither_start_nor_the_daemon_log(
     Backend(monkeypatch)
     capsys.readouterr()
     assert daemon.main(["--config", str(config)]) == 2
-    err = capsys.readouterr().err
+    err = unstamped(capsys.readouterr().err)
     assert err == f"keysteward: {HOUR_MESSAGE}\n"
     assert SENTINEL not in err
 
@@ -1121,7 +1131,7 @@ def test_a_start_status_stop_cycle_leaves_the_config_byte_for_byte(short_dir):
         assert "budget: 0 of 7 reads used in the last hour, 7 left" in out
         shown = subprocess.run(STATUS_ARGV, capture_output=True, env=env, timeout=60)
         assert shown.returncode == 0 and b"budget: 0 of 7" in shown.stdout
-        log = Path(env["KEYSTEWARD_LOG"]).read_text()
+        log = unstamped(Path(env["KEYSTEWARD_LOG"]).read_text())
         assert (
             "keysteward: limits reads_per_hour=7 "
             "reads_per_service_per_minute=3 source=config,config"

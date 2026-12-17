@@ -190,14 +190,29 @@ class Step:
 
     tool: Optional[str] = None
     refused: bool = False
-    # A refusal's reason, or a hint kept in case nothing matches. Linux rules only.
+    # A refusal's reason, or a hint kept in case nothing matches. Only a rule set
+    # that sets `explains` has it reach the audit line.
     why: Optional[str] = None
     # A matched process whose facts are read again before the verdict stands.
     anchor: Optional[ProcInfo] = None
 
 
 CONTINUE = Step()
-REFUSE = Step(refused=True)
+
+# The closed list of reasons a refusal can carry on the layers that judge by real
+# path. Each is a fixed word: none names an argument, a variable, a path or a value.
+PATH_REASONS = (
+    "interpreter-flag",
+    "not-isolated",
+    "interpreter-untrusted",
+    "script-path",
+    "login-shell",
+    "env",
+    "not-listed",
+    "unreadable",
+    "depth",
+    "pid-race",
+)
 
 
 class WalkRules(Protocol):
@@ -229,8 +244,16 @@ def is_trusted_program(program: str, uid: int, name: str) -> bool:
     return True
 
 
+NOT_ISOLATED = "not-isolated"
+UNTRUSTED = "interpreter-untrusted"
+
+
 class PathRules:
     """macOS and Windows: a program, or the script an interpreter was given, by real path."""
+
+    explains = True
+    # The reason when the walk ends with no program matched and nothing to name.
+    default_why = "not-listed"
 
     def __init__(
         self,
@@ -250,22 +273,23 @@ class PathRules:
 
     def examine(self, info: ProcInfo, below: Optional[ProcInfo]) -> Step:
         program = self._program(info)
-        if program is _REFUSED:
-            return REFUSE
+        if isinstance(program, _Refused):
+            return Step(refused=program.refuses, why=program.why)
         if isinstance(program, str):
             tool = self._sanctioned_tool(program)
             if tool is not None:
                 # A sanctioned tool run by Python counts only when the interpreter
                 # is isolated and trusted.
-                if not self._python_run_is_sound(info):
-                    return CONTINUE
+                problem = self._python_run_problem(info)
+                if problem is not None:
+                    return Step(why=problem)
                 return Step(tool=tool)
         return CONTINUE
 
     def _program(self, info: ProcInfo) -> "str | None | _Refused":
         """The real path of what the process runs, or why it cannot be trusted."""
         if any(is_injection_env(name) for name in info.env_names):
-            return _REFUSED
+            return _REFUSED_ENV
         executable = os.path.realpath(info.exec_path)
         base = os.path.basename(executable).lower()
         if not INTERPRETER.match(base):
@@ -278,13 +302,13 @@ class PathRules:
                 # A login shell with no script (a terminal's own) is not refused:
                 # it names nothing, so the walk passes it.
                 if info.argv[:1] and info.argv[0].startswith("-"):
-                    return _REFUSED
+                    return _REFUSED_LOGIN
                 # A relative script path cannot be tied to a file safely.
-                return (
-                    resolve_argument_path(argument) if os.path.isabs(argument) else None
-                )
+                if not os.path.isabs(argument):
+                    return _HINT_SCRIPT_PATH
+                return resolve_argument_path(argument)
             if argument not in allowed:
-                return _REFUSED
+                return _REFUSED_FLAG
         return None
 
     def _sanctioned_tool(self, program: str) -> Optional[str]:
@@ -297,7 +321,13 @@ class PathRules:
         return None
 
     def _python_run_is_sound(self, info: ProcInfo) -> bool:
+        return self._python_run_problem(info) is None
+
+    def _python_run_problem(self, info: ProcInfo) -> Optional[str]:
         """For a script run by Python: isolated flags and a trusted interpreter.
+
+        None when both hold, otherwise the reason word: `not-isolated` for the
+        flags, `interpreter-untrusted` for the interpreter or how it was started.
 
         The kernel reports the file that ran, which for a venv is its base
         interpreter; only the launcher record shows the path it was started as. So
@@ -319,17 +349,18 @@ class PathRules:
                     self._under_roots(executable)
                     and interpreter_file_is_sound(executable, self._own_uid)
                 ):
-                    return False
+                    return UNTRUSTED
                 # zsh reads the user's startup files before the script; only -f
                 # (no startup files) keeps a planted one out of the process.
-                return name != "zsh" or "-f" in _leading_flags(info)
-            return True
+                if name == "zsh" and "-f" not in _leading_flags(info):
+                    return NOT_ISOLATED
+            return None
         flags = _leading_flags(info)
         if not any(needed <= flags for needed in ISOLATING_FLAG_SETS):
-            return False
+            return NOT_ISOLATED
         started = info.launcher or (info.argv[0] if info.argv else "")
         if not is_plain_absolute(started):
-            return False
+            return UNTRUSTED
         if started in self._interpreters:
             # An install that re-executes itself (a framework build's stub) runs a
             # file the listed path does not resolve to; that file must then be in a
@@ -337,15 +368,17 @@ class PathRules:
             kernel_ok = os.path.realpath(started) == executable or self._under_roots(
                 executable
             )
-            return kernel_ok and self._listed_is_trusted(started, executable)
-        return (
-            self._under_roots(executable)
-            and self._under_roots(started)
-            and not holds_venv_config(started)
-            and not holds_venv_config(executable)
-            and interpreter_file_is_sound(executable, self._own_uid)
-            and interpreter_file_is_sound(os.path.realpath(started), self._own_uid)
-        )
+            sound = kernel_ok and self._listed_is_trusted(started, executable)
+        else:
+            sound = (
+                self._under_roots(executable)
+                and self._under_roots(started)
+                and not holds_venv_config(started)
+                and not holds_venv_config(executable)
+                and interpreter_file_is_sound(executable, self._own_uid)
+                and interpreter_file_is_sound(os.path.realpath(started), self._own_uid)
+            )
+        return None if sound else UNTRUSTED
 
     def _under_roots(self, path: str) -> bool:
         return is_plain_absolute(path) and any(
@@ -513,6 +546,7 @@ class PeerVerifier:
         )
         # Only the rule sets that name a reason put one in the audit line.
         self._explains = bool(getattr(self._rules, "explains", False))
+        self._default_why = str(getattr(self._rules, "default_why", "no-launcher"))
 
     def verify(self, conn: socket.socket) -> PeerVerdict:
         try:
@@ -560,7 +594,7 @@ class PeerVerifier:
     def _refused(self, pid: int, why: Optional[str]) -> PeerVerdict:
         if not self._explains:
             return PeerVerdict(None, pid)
-        return PeerVerdict(None, pid, why or "no-launcher")
+        return PeerVerdict(None, pid, why or self._default_why)
 
     def _unchanged(self, anchor: ProcInfo) -> bool:
         """The matched ancestor, read again, is the same process with the same facts."""
@@ -591,7 +625,18 @@ class PeerVerifier:
 
 
 class _Refused:
-    pass
+    """What `PathRules._program` says when a process cannot be judged by its path.
+
+    `refuses` ends the walk with a refusal; otherwise the reason is only a hint kept
+    in case nothing further up matches.
+    """
+
+    def __init__(self, why: str, refuses: bool = True) -> None:
+        self.why = why
+        self.refuses = refuses
 
 
-_REFUSED = _Refused()
+_REFUSED_ENV = _Refused("env")
+_REFUSED_FLAG = _Refused("interpreter-flag")
+_REFUSED_LOGIN = _Refused("login-shell")
+_HINT_SCRIPT_PATH = _Refused("script-path", refuses=False)

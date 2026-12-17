@@ -16,6 +16,8 @@ import sys
 import threading
 from typing import Callable, List, Optional, Tuple
 
+from keysteward.audit import utc_stamp
+
 # Large enough that a healthy broker, which writes a few lines an hour, never
 # rotates; small enough that one file is easy to open and a flood is cut into
 # pieces that a pager can still read.
@@ -161,6 +163,10 @@ class RotatingLog:
         self._size += len(data)
 
     def _note(self, text: str) -> None:
+        # The log's own lines carry a time after the prefix, like the daemon's.
+        prefix, sep, rest = text.partition(": ")
+        if sep:
+            text = f"{prefix}: {utc_stamp()} {rest}"
         self._append(text.encode(self._encoding, "replace") + self._terminator)
 
     def _rotation_failed(self, problem: str) -> None:

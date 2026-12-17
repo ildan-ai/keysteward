@@ -501,7 +501,7 @@ def test_an_inspector_with_no_launcher_rules_still_matches_an_interpreter_script
     assert verdict.tool == "example" and verdict.why is None
 
 
-def test_a_macos_refusal_carries_no_reason(short_dir):
+def test_a_macos_refusal_carries_a_reason_from_the_closed_list(short_dir):
     tool = write_tool(short_dir)
     table = {
         10: pbase.ProcInfo(
@@ -518,7 +518,7 @@ def test_a_macos_refusal_carries_no_reason(short_dir):
         FakeInspector((os.getuid(), 10), table), {"example": str(tool)}, os.getuid()
     )
     verdict = verifier.verify(None)  # type: ignore[arg-type]
-    assert verdict.tool is None and verdict.why is None
+    assert verdict.tool is None and verdict.why == "interpreter-flag"
 
 
 # -------- the audit line --------
@@ -569,7 +569,7 @@ class _ReplyConn(Conn):
         return b'{"v": 1, "service": "ALPHA_API_KEY"}\n'
 
 
-def test_a_macos_refusal_audit_line_is_unchanged(short_dir):
+def test_a_macos_refusal_audit_field_names_its_reason(short_dir):
     tool = write_tool(short_dir)
     table = {
         10: pbase.ProcInfo(
@@ -595,6 +595,6 @@ def test_a_macos_refusal_audit_line_is_unchanged(short_dir):
         _, code, _, _, _, field = rig.server._decide(
             _ReplyConn(10), b'{"v": 1, "service": "ALPHA_API_KEY"}'
         )
-        assert (code, field) == ("peer-refused", None)
+        assert (code, field) == ("peer-refused", "why=interpreter-flag")
     finally:
         rig.server.stop()
