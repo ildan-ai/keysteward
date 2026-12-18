@@ -159,7 +159,7 @@ def test_the_log_gets_the_reason_and_the_caller_gets_the_bare_refusal(short_dir,
     built = rig(verifier)
     answer = built.get("ALPHA_API_KEY")
     assert answer == {"ok": False, "code": "peer-refused"}
-    assert built.lines[-1].endswith("tool=none result=peer-refused why=env")
+    assert built.lines[-1].endswith("tool=none result=peer-refused why=env session=-")
     assert SENTINEL not in "\n".join(built.lines)
     assert str(tool) not in "\n".join(built.lines)
 
@@ -172,6 +172,6 @@ def test_the_log_names_the_flag_when_no_variable_is_set(short_dir, rig):
     built = rig(verifier)
     assert built.get("ALPHA_API_KEY") == {"ok": False, "code": "peer-refused"}
     assert built.lines[-1].endswith(
-        "tool=none result=peer-refused why=interpreter-flag"
+        "tool=none result=peer-refused why=interpreter-flag session=-"
     )
     assert SENTINEL not in "\n".join(built.lines)

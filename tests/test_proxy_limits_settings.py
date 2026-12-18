@@ -326,7 +326,7 @@ def test_the_13th_connection_of_one_program_at_limit_12_is_limit_with_the_body_u
     hold(rig, "tool", 12)
     sink = send_unread(rig, "tool")
     assert decode(sink.data)[0] == {"ok": False, "code": "limit"}
-    assert audit_of(rig).endswith("result=limit limit=program-connections")
+    assert audit_of(rig).endswith("result=limit limit=program-connections session=-")
     assert rig.upstream.connects == []
 
 
@@ -335,7 +335,7 @@ def test_a_second_program_at_a_full_total_is_busy_with_the_total_named():
     hold(rig, "tool", 16)
     sink = send_unread(rig, "other")
     assert decode(sink.data)[0] == {"ok": False, "code": "busy"}
-    assert audit_of(rig).endswith("result=busy limit=broker-connections")
+    assert audit_of(rig).endswith("result=busy limit=broker-connections session=-")
 
 
 def test_the_total_is_judged_before_the_program():
@@ -645,7 +645,7 @@ def test_a_slot_refusal_reads_program_connections_and_holds_no_value():
     rig = pinned_rig(per_tool_connections=1)
     hold(rig, "tool", 1)
     _, _, line = run_one(rig, body=SENTINEL.encode())
-    assert line.endswith("result=limit limit=program-connections")
+    assert line.endswith("result=limit limit=program-connections session=-")
     assert SENTINEL not in line
 
 
@@ -668,7 +668,7 @@ def test_every_limit_refusal_names_one_bound_from_the_closed_list():
     rig = Rig(FakeUpstream(slow), config=proxy_config(), clock=clock)
     seen["total-time"] = run_one(rig)[2]
     for bound, line in seen.items():
-        assert line.endswith(f"result=limit limit={bound}"), (bound, line)
+        assert line.endswith(f"result=limit limit={bound} session=-"), (bound, line)
     assert set(seen) <= set(px.LIMIT_BOUNDS)
 
 
@@ -794,14 +794,14 @@ def test_a_vendor_silent_for_130_seconds_is_cut_at_the_default_120():
     rig, _ = silent_rig(120, [130])
     outcome, _, line = run_one(rig)
     assert outcome.result == "limit"
-    assert line.endswith("result=limit limit=idle")
+    assert line.endswith("result=limit limit=idle session=-")
 
 
 def test_a_vendor_silent_past_the_set_value_is_limit_idle_at_that_value():
     rig, response = silent_rig(600, [601])
     outcome, sink, line = run_one(rig)
     assert decode(sink.data)[2] == {"result": "limit"}
-    assert line.endswith("result=limit limit=idle")
+    assert line.endswith("result=limit limit=idle session=-")
     assert response.waits == [600]
     assert rig.clock.now == 1000.0 + 600
 
@@ -928,7 +928,7 @@ def test_a_call_that_reaches_901_seconds_in_total_is_limit_total_time_at_900():
     rig = Rig(FakeUpstream(response), config=proxy_config(limits=limits), clock=clock)
     outcome, _, line = run_one(rig)
     assert outcome.result == "limit"
-    assert line.endswith("result=limit limit=total-time")
+    assert line.endswith("result=limit limit=total-time session=-")
 
 
 def test_the_start_line_prints_the_effective_idle_bound(short_dir, monkeypatch, capsys):

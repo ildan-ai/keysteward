@@ -37,6 +37,7 @@ from typing import (
 )
 
 from keysteward.config import Config, ProxyLimits, ProxyService
+from keysteward.grants import Placement
 from keysteward.ratelimit import RateLimiter
 from keysteward.table import KeyTable
 
@@ -91,6 +92,8 @@ LIMIT_BOUNDS = (
     "idle",
     "total-time",
     "response-size",
+    "session-hour",
+    "pool-hour",
 )
 
 
@@ -862,6 +865,7 @@ def audit_line(
     path: str,
     outcome: Outcome,
     seconds: float,
+    session: str = "-",
 ) -> str:
     """One line per request: no header value, query, body or key.
 
@@ -880,7 +884,7 @@ def audit_line(
         f"tool={tool} "
         f"method={method} host={host} path={path} status={outcome.status} "
         f"req={outcome.request_bytes} resp={outcome.response_bytes} "
-        f"ms={int(seconds * 1000)} result={outcome.result}{bound}"
+        f"ms={int(seconds * 1000)} result={outcome.result}{bound} session={session}"
     )
 
 
@@ -934,11 +938,14 @@ class ProxyHandler:
         pid: int,
         ppid: int = 0,
         still_open: Optional[Callable[[], bool]] = None,
+        session: str = "-",
+        grant: Optional[Placement] = None,
     ) -> Outcome:
         """Answers one request on `out` and returns what happened.
 
-        `still_open` is the server's own judgement that it is neither stopping
-        nor past its cap; `None` means the caller has no such state.
+        `still_open` is the server's own judgement that it is neither stopping,
+        nor past its cap, nor cut; `None` means the caller has no such state.
+        `grant` is the caller's session budget, counted beside the shared limit.
         """
         started = self._clock()
         outcome = Outcome()
@@ -950,7 +957,7 @@ class ProxyHandler:
         try:
             proxy = check_request(header, self._config)
             path = path_without_query(header.path)
-            self._run(header, proxy, stream, out, tool, outcome, still_open)
+            self._run(header, proxy, stream, out, tool, outcome, still_open, grant)
         except Refusal as refusal:
             outcome.result = refusal.code
             outcome.bound = refusal.bound
@@ -973,6 +980,7 @@ class ProxyHandler:
                 path=path,
                 outcome=outcome,
                 seconds=self._clock() - started,
+                session=session,
             )
         )
         return outcome
@@ -988,6 +996,7 @@ class ProxyHandler:
         tool: str,
         outcome: Outcome,
         still_open: Optional[Callable[[], bool]],
+        grant: Optional[Placement] = None,
     ) -> None:
         limits = self._config.limits
         # The slot is taken before the body is read, so one tool cannot hold every
@@ -1000,7 +1009,14 @@ class ProxyHandler:
                 "broker-connections" if reason == "busy" else "program-connections",
             )
         try:
-            why = self._rate.admit_why(header.service)
+            # The session's budget counts only a call the shared limit admits, and
+            # a call the budget refuses spends none of the shared hour.
+            if grant is None:
+                why = self._rate.admit_why(header.service)
+            else:
+                why = grant.admit_through(
+                    header.service, lambda: self._rate.admit_why(header.service)
+                )
             if why is not None:
                 raise Refusal("limit", "request rate", why)
             if self._table.get(header.service) is None:
@@ -1080,10 +1096,16 @@ class ProxyHandler:
                 if key is None:
                     raise Refusal("not-loaded")
                 scanner = ReflectionScanner(key.encode())
+                request_headers = build_request_headers(proxy, header, key)
+                # Once more with the key in hand and the request built: a cut or a
+                # stop latched during the read still ends the call, and only the
+                # send follows.
+                if still_open is not None and not still_open():
+                    raise Refusal("expired")
                 response = connection.send(
                     header.method,
                     header.path,
-                    build_request_headers(proxy, header, key),
+                    request_headers,
                     body,
                 )
                 if late.is_set() or self._clock() >= deadline:
@@ -1114,7 +1136,9 @@ class ProxyHandler:
                     "limit", "the answer header line is over the bound", "response-size"
                 )
             self._write(out, line)
-            self._stream_body(response, scanner, out, outcome, deadline, late)
+            self._stream_body(
+                response, scanner, out, outcome, deadline, late, still_open
+            )
         finally:
             watchdog.cancel()
             if response is not None:
@@ -1179,12 +1203,19 @@ class ProxyHandler:
         outcome: Outcome,
         deadline: float,
         late: threading.Event,
+        still_open: Optional[Callable[[], bool]] = None,
     ) -> None:
-        """Relays chunk by chunk; the answer ends with a zero-length chunk and a result line."""
+        """Relays chunk by chunk; the answer ends with a zero-length chunk and a result line.
+
+        A stop, the cap or a cut of the calling session ends the answer at the
+        next chunk boundary.
+        """
         limits = self._config.limits
         verdict = "ok"
         try:
             while True:
+                if still_open is not None and not still_open():
+                    raise Refusal("expired")
                 left = deadline - self._clock()
                 if left <= 0:
                     raise Refusal("limit", "total time", "total-time")

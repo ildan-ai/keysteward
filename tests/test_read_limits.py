@@ -564,7 +564,7 @@ def test_a_refusal_names_the_bound_that_refused(rig, limiter, bound):
     assert answers[2] == RATE_LIMITED
     refused = [line for line in built.lines if "result=rate-limited" in line]
     assert len(refused) == 1
-    assert refused[0].endswith(f" result=rate-limited limit={bound}")
+    assert refused[0].endswith(f" result=rate-limited limit={bound} session=-")
 
 
 def test_a_thousand_refusals_write_a_thousand_audit_lines(rig):
@@ -580,11 +580,11 @@ def test_a_refusal_by_the_hourly_bound_is_not_reported_as_the_minute_bound(rig):
     built = rig(clock=kratelimit.read_limiter(1, 12))
     assert built.get(FIRST)["ok"] is True
     assert built.get(FIRST) == RATE_LIMITED
-    assert built.lines[-1].endswith("result=rate-limited limit=hour")
+    assert built.lines[-1].endswith("result=rate-limited limit=hour session=-")
 
 
 OK_LINE = re.compile(
-    r"^audit \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ service=\S+ pid=\d+ mode=hand-out tool=\S+ result=ok$"
+    r"^audit \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ service=\S+ pid=\d+ mode=hand-out tool=\S+ result=ok session=-$"
 )
 
 
@@ -599,8 +599,8 @@ def test_the_other_refusal_lines_end_at_their_result(rig):
     built = rig(Refuse())
     assert built.get(FIRST) == {"ok": False, "code": "peer-refused"}
     assert built.get("NOPE") == {"ok": False, "code": "unknown-service"}
-    assert built.lines[0].endswith(" tool=none result=peer-refused")
-    assert built.lines[1].endswith(" tool=none result=unknown-service")
+    assert built.lines[0].endswith(" tool=none result=peer-refused session=-")
+    assert built.lines[1].endswith(" tool=none result=unknown-service session=-")
 
 
 def test_the_wire_answer_for_a_rate_limited_read_is_unchanged(rig):
@@ -1070,6 +1070,14 @@ KNOWN_FILE_CALLS = {
     "linux: open(os.path.join(folder, 'stat'))",
     # The session checks read the parent pid and terminal of each ancestor from the kernel's stat file.
     "session: open(os.path.join(folder, 'stat'))",
+    # The cut file: opened with no link-follow and checked, rewritten at start
+    # through a temp file, and read by the verb and the status line.
+    "cuts: os.open(path)",
+    "cuts: os.open(tmp)",
+    "cuts: os.replace(tmp)",
+    "cuts: os.unlink(tmp)",
+    "session_cli: open(path)",
+    "session_cli: open(status_file)",
     # The launcher's children, so a child forked before the launcher started is refused.
     "linux: open(os.path.join(folder, 'task', task, 'children'))",
     # The launcher: its digest, its interpreter's first bytes, a read of the Yama

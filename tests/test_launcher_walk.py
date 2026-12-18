@@ -546,7 +546,7 @@ def test_a_linux_peer_refusal_audits_its_reason_and_nothing_else(machine, short_
         assert (code, field) == ("peer-refused", "why=namespace")
         rig.server._audit(service, pid, tool, code, field)
         line = rig.lines[-1]
-        assert line.endswith("result=peer-refused why=namespace")
+        assert line.endswith("result=peer-refused why=namespace session=-")
         assert str(machine.base) not in line
     finally:
         rig.server.stop()

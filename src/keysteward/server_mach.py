@@ -17,6 +17,7 @@ from typing import Any, Callable, Mapping, Optional, Tuple, cast
 
 from keysteward import proxy as px
 from keysteward.errors import BrokerError
+from keysteward.grants import Grants
 from keysteward.mach import (
     COPY_SEND,
     KR_RCV_TIMED_OUT,
@@ -210,6 +211,7 @@ class MachServer(Server):
         proxy_factory: Optional[
             Callable[[Callable[[str], None]], px.ProxyHandler]
         ] = None,
+        grants: Optional[Grants] = None,
         mach: Optional[Mach] = None,
     ) -> None:
         super().__init__(
@@ -225,6 +227,7 @@ class MachServer(Server):
             limiter=limiter,
             hand_out=hand_out,
             proxy_factory=proxy_factory,
+            grants=grants,
         )
         try:
             self.mach = mach if mach is not None else Mach()
@@ -527,9 +530,12 @@ class MachServer(Server):
         code: str,
         field: Optional[str] = None,
         reason: Optional[str] = None,
+        session: str = "-",
     ) -> None:
         """Answers a refusal through the exchange; a message needs no drain."""
-        conn.answer(self._refusal_payload(service, pid, tool, code, field, reason))
+        conn.answer(
+            self._refusal_payload(service, pid, tool, code, field, reason, session)
+        )
 
     def _sink(self, conn: Any) -> px.Sink:
         assert self._proxy is not None

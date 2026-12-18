@@ -171,6 +171,22 @@ To move from 2.x:
 4. Rename any `KEY_BROKER_*` variable in your shell or scripts to its `KEYSTEWARD_*` name, and change any script that called a `key-broker-*` command to `keysteward <verb>`.
 5. Run `keysteward check`, then `keysteward start`.
 
+## Sessions: a label, a budget and a cut-off
+
+Each agent session gets its own label in the audit line (`session=s1`), its own hourly budget and a cut-off. A session is the outermost agent program above the listed program that made the request, known by its process id and start time; nothing is issued to the agent, so there is nothing for it to steal or replay. Two optional top-level keys set the budgets, each a whole number from 1 to 1,200 that is refused outside its bounds and never clamped. With both absent the broker admits and refuses exactly as before and only adds the label.
+
+```toml
+session_max_per_hour = 400        # each agent session, proxied calls and reads together
+no_session_max_per_hour = 200     # callers with no agent ancestor (your own terminal, other jobs)
+
+[sanctioned.my-batcher]
+path = "/usr/local/bin/my-batcher"
+services = ["alpha"]
+max_per_hour = 100                # this program's own pool, for callers with no agent ancestor
+```
+
+A budget counts the calls a session had admitted in the trailing hour, and only a call every other limit also admitted. A cap is a ceiling for one session and reserves nothing for any other. `max_per_hour` is refused on an agent program's entry. A session keeps access until its root process ends or you cut it off; there is no term. `keysteward status` prints one line per session and pool, and `keysteward cut-session s1` cuts one off. This is containment and attribution for a runaway or confused agent, not a wall against a hostile program running as you: such a program can leave its session and land in the pool for callers with no session, with a smaller budget. These keys are read on macOS and Linux and are refused on Windows. A config that sets them is refused by a release without session grants, so remove them before going back to one. Every audit and grant line is also written to unified logging on macOS and to the system journal on Linux where it is present, so a session that edits the log file still leaves a copy; `platform log: none` is printed where there is no such log.
+
 ## Commands
 
 | Command | What it does |
@@ -178,6 +194,7 @@ To move from 2.x:
 | `keysteward start` | Start the daemon in the background and wait for the first status beat. Run it yourself, in a plain terminal. |
 | `keysteward stop` | Stop the daemon the pid file names, after checking it is the same process. |
 | `keysteward status` | Report whether the daemon is alive and inside its cap. Safe to run anywhere; it never prints a key. |
+| `keysteward cut-session LABEL` | Cut one agent session off, by the label `status` shows (`s1`, `detached` or `overflow`). Run it yourself, in a plain terminal. It only adds a cut; nothing lifts one, and a restart keeps a cut for as long as the session's process lives. |
 | `keysteward get NAME` | Print one secret to a pipe, for a listed program. |
 | `keysteward request` | Ask the daemon to make the call for a proxy service: `keysteward request SERVICE METHOD PATH [--header NAME:VALUE]...`, with the body on standard input; it prints the answer header line, then the body, and exits 0 when the daemon answered, whatever the upstream status, and exits with a code from 10 to 15 on a failure; see [the contract](docs/contract.md). |
 

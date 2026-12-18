@@ -19,12 +19,16 @@ from keysteward.ratelimit import (
     HAND_OUT_PER_HOUR,
     HOUR_CEILING,
     HOUR_KEY,
+    NO_SESSION_KEY,
     PER_SERVICE_PER_MINUTE,
     SERVICE_MINUTE_CEILING,
     SERVICE_MINUTE_KEY,
+    SESSION_CEILING,
+    SESSION_KEY,
     TOTAL_PER_HOUR,
     checked_limit,
 )
+from keysteward.session import is_agent_path
 from keysteward.trust import check_trusted_path, check_trusted_path_windows
 from keysteward.winapi import (
     PIPE_PREFIX,
@@ -60,13 +64,16 @@ CONFIG_KEYS = frozenset(
         HOUR_KEY,
         SERVICE_MINUTE_KEY,
         HAND_OUT_KEY,
+        SESSION_KEY,
+        NO_SESSION_KEY,
     }
 )
 # Fields that mean something only to the Windows service; elsewhere they are refused.
 WINDOWS_ONLY_KEYS = ("user_sid",)
 # Keys the Unix broker reads and the Windows service refuses: no service there
-# hands out a key, and nothing there reads a program list.
-UNIX_ONLY_KEYS = ("get_services", "agent_programs")
+# hands out a key, nothing there reads a program list, and no chain of
+# processes is read there to derive a session.
+UNIX_ONLY_KEYS = ("get_services", "agent_programs", SESSION_KEY, NO_SESSION_KEY)
 # Why each of those is refused on Windows, in the walk.
 WINDOWS_KEY_REFUSALS = {
     "get_services": (
@@ -75,7 +82,17 @@ WINDOWS_KEY_REFUSALS = {
     "agent_programs": (
         "agent_programs is not accepted on Windows; nothing there reads it"
     ),
+    SESSION_KEY: (
+        f"{SESSION_KEY} is not accepted on Windows; no chain of processes is read there"
+    ),
+    NO_SESSION_KEY: (
+        f"{NO_SESSION_KEY} is not accepted on Windows; "
+        "no chain of processes is read there"
+    ),
 }
+# The field a program entry may carry: its own hourly budget for callers with no
+# agent ancestor.
+PROGRAM_BUDGET_KEY = "max_per_hour"
 # The Windows service returns no key, so these limit nothing there; its own
 # [limits] table bounds the proxy.
 READ_LIMIT_KEYS = (
@@ -229,6 +246,11 @@ class Config:
     # The reads of one hand-out service in an hour, and where the number came from.
     hand_out_max_per_hour: int = HAND_OUT_PER_HOUR
     hand_out_source: str = "default"
+    # Hourly budgets of a session, of callers with no session, and of a listed
+    # program's own pool. None means no cap, which is the behaviour before sessions.
+    session_max_per_hour: Optional[int] = None
+    no_session_max_per_hour: Optional[int] = None
+    program_budgets: Dict[str, int] = field(default_factory=dict)
 
 
 def _program_data() -> str:
@@ -252,6 +274,11 @@ def state_dir() -> str:
 
 def status_path() -> str:
     return family.resolve(os.environ, PLATFORM).status.value
+
+
+def cuts_path() -> str:
+    """The file the operator's cut verb appends to, beside the pid and status files."""
+    return os.path.join(state_dir(), "cuts")
 
 
 def log_path() -> str:
@@ -390,7 +417,12 @@ def _sanctioned_table(
             if listed.count(item) > 1:
                 raise BrokerError(f"sanctioned.{name} lists {item} twice")
         for key in entry:
-            if key not in ("path", "services"):
+            if key == PROGRAM_BUDGET_KEY and win:
+                raise BrokerError(
+                    f"sanctioned.{name}.{PROGRAM_BUDGET_KEY} is not accepted on "
+                    "Windows; no chain of processes is read there"
+                )
+            if key not in ("path", "services", PROGRAM_BUDGET_KEY):
                 raise BrokerError(f"unknown field {key} in sanctioned.{name}")
         # Windows paths are case-insensitive, so two spellings are one program.
         real = ntpath.normcase(win.realpath(tool)) if win else os.path.realpath(tool)
@@ -402,6 +434,31 @@ def _sanctioned_table(
         paths[name] = tool
         scopes[name] = tuple(listed)
     return paths, scopes
+
+
+def _program_budgets(
+    raw: Dict[str, Any], paths: Dict[str, str], agent_programs: Tuple[str, ...]
+) -> Dict[str, int]:
+    """The own hourly budget of each listed program that sets one.
+
+    Refused on an agent program, whose callers are governed by sessions, and
+    outside its bounds; never clamped.
+    """
+    budgets: Dict[str, int] = {}
+    for name, entry in raw["sanctioned"].items():
+        if PROGRAM_BUDGET_KEY not in entry:
+            continue
+        if is_agent_path(paths[name], agent_programs):
+            raise BrokerError(
+                f"sanctioned.{name} is an agent program; "
+                f"{PROGRAM_BUDGET_KEY} is for other programs"
+            )
+        budgets[name] = checked_limit(
+            f"sanctioned.{name}.{PROGRAM_BUDGET_KEY}",
+            entry[PROGRAM_BUDGET_KEY],
+            SESSION_CEILING,
+        )
+    return budgets
 
 
 def _get_services(raw: Dict[str, Any], services: Tuple[str, ...]) -> Tuple[str, ...]:
@@ -781,6 +838,17 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
     sanctioned, scopes = _sanctioned_table(raw, services, win)
     _refuse_mixed_listing(scopes, gets, proxies)
     agent_programs = _agent_programs(raw) if not on_windows else ()
+    program_budgets = _program_budgets(raw, sanctioned, agent_programs)
+    session_cap = (
+        checked_limit(SESSION_KEY, raw[SESSION_KEY], SESSION_CEILING)
+        if SESSION_KEY in raw
+        else None
+    )
+    no_session_cap = (
+        checked_limit(NO_SESSION_KEY, raw[NO_SESSION_KEY], SESSION_CEILING)
+        if NO_SESSION_KEY in raw
+        else None
+    )
     markers: Tuple[str, ...] = ()
     if "agent_env_markers" in raw:
         markers = _name_list(raw, "agent_env_markers", AGENT_MARKER_NAME, 64)
@@ -851,6 +919,9 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
         proxy_idle_source=idle_source,
         hand_out_max_per_hour=hand_out_per_hour,
         hand_out_source="config" if HAND_OUT_KEY in raw else "default",
+        session_max_per_hour=session_cap,
+        no_session_max_per_hour=no_session_cap,
+        program_budgets=program_budgets,
         **windows,
     )
 

@@ -514,27 +514,27 @@ def test_an_unlisted_pairing_is_peer_refused_with_why_scope(rig):
     built = rig(scopes={"my-llm-cli": ("ALPHA_API_KEY",)})
     assert built.get("BRAVO_API_KEY") == {"ok": False, "code": "peer-refused"}
     assert built.lines[-1].endswith(
-        "service=BRAVO_API_KEY pid=4242 tool=my-llm-cli result=peer-refused why=scope"
+        "service=BRAVO_API_KEY pid=4242 tool=my-llm-cli result=peer-refused why=scope session=-"
     )
 
 
 def test_a_listed_pairing_is_served(rig):
     built = rig(scopes={"my-llm-cli": ("BRAVO_API_KEY",)})
     assert built.get("BRAVO_API_KEY")["ok"] is True
-    assert built.lines[-1].endswith("tool=my-llm-cli result=ok")
+    assert built.lines[-1].endswith("tool=my-llm-cli result=ok session=-")
 
 
 def test_a_tool_without_a_scope_entry_is_refused(rig):
     built = rig(scopes={})
     assert built.get("ALPHA_API_KEY") == {"ok": False, "code": "peer-refused"}
-    assert built.lines[-1].endswith("why=scope")
+    assert built.lines[-1].endswith("why=scope session=-")
 
 
 def test_a_proxy_only_service_is_refused_with_its_own_code(rig):
     built = rig(get_services=("ALPHA_API_KEY",))
     assert built.get("BRAVO_API_KEY") == {"ok": False, "code": "proxy-only"}
     assert built.lines[-1].endswith(
-        "service=BRAVO_API_KEY pid=4242 tool=my-llm-cli result=proxy-only"
+        "service=BRAVO_API_KEY pid=4242 tool=my-llm-cli result=proxy-only session=-"
     )
     assert "proxy-only" in kserver.CODES
     assert "proxy-only" in kserver.REFUSAL_CODES
@@ -543,7 +543,7 @@ def test_a_proxy_only_service_is_refused_with_its_own_code(rig):
 def test_a_peer_refused_for_scope_is_never_told_proxy_only(rig):
     built = rig(scopes={"my-llm-cli": ()}, get_services=())
     assert built.get("ALPHA_API_KEY") == {"ok": False, "code": "peer-refused"}
-    assert built.lines[-1].endswith("result=peer-refused why=scope")
+    assert built.lines[-1].endswith("result=peer-refused why=scope session=-")
     assert not any("proxy-only" in line for line in built.lines)
 
 
@@ -567,14 +567,16 @@ def test_the_nearest_listed_program_decides_the_scope(short_dir, rig):
         scopes={"my-llm-cli": ("ALPHA_API_KEY",), "my-other-tool": FIVE},
     )
     assert denied.get("BRAVO_API_KEY") == {"ok": False, "code": "peer-refused"}
-    assert denied.lines[-1].endswith("tool=my-llm-cli result=peer-refused why=scope")
+    assert denied.lines[-1].endswith(
+        "tool=my-llm-cli result=peer-refused why=scope session=-"
+    )
     served = rig(
         verifier,
         scopes={"my-llm-cli": FIVE, "my-other-tool": ("ALPHA_API_KEY",)},
         name="nearest-served",
     )
     assert served.get("BRAVO_API_KEY")["ok"] is True
-    assert served.lines[-1].endswith("tool=my-llm-cli result=ok")
+    assert served.lines[-1].endswith("tool=my-llm-cli result=ok session=-")
 
 
 class CountingLimiter(kratelimit.RateLimiter):

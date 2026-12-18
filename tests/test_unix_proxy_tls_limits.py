@@ -200,7 +200,7 @@ def test_every_output_is_free_of_the_key_and_the_audit_lines_carry_no_request_te
     assert not any(any(mark in line for mark in text_marks) for line in rig.lines)
     shape = re.compile(
         r"audit \S+ service=\S+ pid=\d+ ppid=\d+ mode=proxy tool=\S+ method=\S+ "
-        r"host=\S+ path=/v1/x status=\d+ req=\d+ resp=\d+ ms=\d+ result=ok"
+        r"host=\S+ path=/v1/x status=\d+ req=\d+ resp=\d+ ms=\d+ result=ok session=\S+"
     )
     handled = [line for line in rig.lines if "result=ok" in line]
     assert handled and all(shape.fullmatch(line) for line in handled)
