@@ -70,6 +70,14 @@ A request past a proxy bound is answered `limit` (a bound of the request, of the
 
 The broker's audit line for such a request ends with `limit=<bound>`, which says which bound refused it: `broker-connections` (the total), `program-connections` (one program's number), `service-minute`, `hour`, `idle` (a vendor or a client stayed silent past the idle bound), `total-time` (the 15-minute total of one request) or `response-size`. The field holds one of these fixed words and never a value, header or body. It is in the audit line only; the client lines above do not change, and a reader of the audit line ignores a field it does not know.
 
+## The session field and the session lines
+
+Every audit line, proxied or hand-out, served or refused, ends with one more field, `session=<label>`, after any `limit=` or `why=`. The label is one of `s<n>` (an agent session, counted from 1 in each run of the daemon), `p<n>` (the own pool of a listed program that sets `max_per_hour`, `n` being the program's place in the config), `detached` (a caller with no agent ancestor whose chain still carries an agent marker), `none` (any other caller with no session), `overflow` (the pool every session past the 32nd shares), or `-` (no session was derived because the request was refused before the walk). The grammar is `s[0-9]{1,6}|p[0-9]{1,2}|detached|none|overflow|-`, and the label is printed from the daemon's own table, never from text a process supplied. Because the field comes last, a reader that matches `tool=<T> result=<R>` as a substring still matches; a reader must accept an unknown trailing `key=value`.
+
+Two words join the closed lists. `limit=session-hour` (a session, `detached` or `overflow` at its hourly cap) and `limit=pool-hour` (`none` or a `p<n>` pool at its cap) refuse a call the shared limits would have admitted; a client sees the code it already knows (`limit` for a proxied call, `rate-limited` for a hand-out read) and retries them as it retries those. `why=session-cut` on a `peer-refused` answer means the operator cut that session; it is a hard refusal and is not retried.
+
+A line of another kind records the life of a row: `grant <time> session=<label> event=<open|end|cut|full> kind=<claude|opencode|agent|-> root=<pid|->`. A reader that looks for lines beginning `audit ` does not see it. The status file gains `sessions`, a list with one object per row and pool (label, kind, the root's pid and start identity, when it was made, the calls used and the cap in the trailing hour, the services used, `cut`) and `platform_log`; a reader that does not know them ignores them. The client contract stays at version 2.
+
 ## The verb and its position
 
 The verb is the first argument. A command line that puts an option before the verb is a usage error with exit code 2 and runs nothing. The only words allowed in that place are `--help`, `-h` and `--contract-version`, each by itself.

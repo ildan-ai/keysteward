@@ -24,10 +24,12 @@ from keysteward.audit import beat_writer, make_elapsed, utc_stamp
 from keysteward.backends.onepassword import read_keys
 from keysteward.backends.standin import load_stand_in, stand_in_value
 from keysteward.errors import BrokerError
+from keysteward.grants import Grants
 from keysteward.harden import harden, refuse_weak_ptrace_scope
 from keysteward.peer import make_inspector, start_notes
 from keysteward.peer.base import PeerVerifier
 from keysteward.peer.none import NoInspector
+from keysteward.platlog import PlatformLog, category_of, make_sink
 from keysteward.proxy import ProxyHandler
 from keysteward.ratelimit import (
     HourLimiter,
@@ -87,18 +89,25 @@ def _send_ready_on_fd() -> None:
 _sink: Optional[RotatingLog] = None
 
 
-_AUDIT_LINE = re.compile(r"audit \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ")
+_AUDIT_LINE = re.compile(r"(audit|grant) \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ")
+# The platform log, set once the daemon is serving; None before and in tests.
+_platform: Optional[PlatformLog] = None
 
 
 def _log(line: str) -> None:
-    # An audit line already carries its own time, and readers match its start, so
-    # it is written as it is. Every other line gets the time after the prefix.
+    # An audit or grant line already carries its own time, and readers match its
+    # start, so it is written as it is. Every other line gets the time after the
+    # prefix.
     if not _AUDIT_LINE.match(line):
         line = f"{utc_stamp()} {line}"
     if _sink is not None:
         _sink(f"keysteward: {line}")
     else:
         print(f"keysteward: {line}", file=sys.stderr, flush=True)
+    # The file is written first; the platform log is a best-effort second copy.
+    category = category_of(line)
+    if _platform is not None and category is not None:
+        _platform.emit(category, line)
 
 
 def _own_log() -> Optional[RotatingLog]:
@@ -116,14 +125,30 @@ def _own_log() -> Optional[RotatingLog]:
     return RotatingLog(path, on_reopen=follow_stdio)
 
 
-def _wait_for_stop(stop: threading.Event, server: Server, seconds: float) -> bool:
+def _close_platform() -> None:
+    """Ends the platform log's writer; safe when none was made."""
+    global _platform
+    if _platform is not None:
+        _platform.close()
+        _platform = None
+
+
+def _wait_for_stop(
+    stop: threading.Event,
+    server: Server,
+    seconds: float,
+    tick: Optional[Callable[[], None]] = None,
+) -> bool:
     """Wait up to `seconds`; True as soon as a stop was asked for or the server gave up.
 
     Polled in short slices so a server that failed ends the daemon at once, not at
-    the next heartbeat.
+    the next heartbeat. `tick` runs once a slice: it is how a cut the operator just
+    wrote is seen within a second even when no request arrives.
     """
     deadline = time.monotonic() + seconds
     while True:
+        if tick is not None:
+            tick()
         if stop.is_set() or server.failed.is_set():
             return True
         left = deadline - time.monotonic()
@@ -133,7 +158,11 @@ def _wait_for_stop(stop: threading.Event, server: Server, seconds: float) -> boo
 
 
 def status_budget(
-    config: cfg.Config, limiter: RateLimiter, hand_out: HourLimiter
+    config: cfg.Config,
+    limiter: RateLimiter,
+    hand_out: HourLimiter,
+    grants: Optional[Grants] = None,
+    platform: Optional[PlatformLog] = None,
 ) -> Dict[str, Any]:
     """Counts and service names only, for `status`; never a value."""
     hour_used, minute_used = limiter.usage()
@@ -151,6 +180,10 @@ def status_budget(
             "used": hand_out.usage(),
         },
     }
+    if grants is not None:
+        data["sessions"] = grants.snapshot()
+    if platform is not None:
+        data["platform_log"] = platform.status_word
     if config.proxies:
         data["proxy_connections"] = {
             "limit": config.limits.connections,
@@ -168,7 +201,7 @@ def status_budget(
 
 
 def main(argv: List[str]) -> int:
-    global _sink
+    global _sink, _platform
     _send_ready_on_fd()
     _sink = _own_log()
     parser = argparse.ArgumentParser(prog="keysteward-daemon", description=__doc__)
@@ -177,6 +210,10 @@ def main(argv: List[str]) -> int:
     elapsed = make_elapsed(time.time, lambda: time.clock_gettime(time.CLOCK_MONOTONIC))
     table = KeyTable()
     server: Optional[Server] = None
+    grants: Optional[Grants] = None
+    # The status writer exists after the server binds; a grant event before then
+    # has nothing to rewrite.
+    write_status: List[Callable[[], None]] = [lambda: None]
     beat_file = cfg.status_path()
     try:
         cfg.refuse_in_agent_session(dict(os.environ))
@@ -206,6 +243,20 @@ def main(argv: List[str]) -> int:
             config.max_reads_per_hour, config.max_reads_per_service_per_minute
         )
         hand_out = hand_out_limiter(config.hand_out_max_per_hour)
+        _platform = PlatformLog(make_sink())
+        grants = Grants(
+            info=inspector.info,
+            own_uid=os.getuid(),
+            log=_log,
+            changed=lambda: write_status[0](),
+            agent_programs=config.agent_programs,
+            extra_markers=config.agent_env_markers,
+            session_cap=config.session_max_per_hour,
+            none_cap=config.no_session_max_per_hour,
+            programs=tuple(config.sanctioned),
+            program_caps=config.program_budgets,
+            cuts_path=cfg.cuts_path(),
+        )
         server = server_class(cfg.PLATFORM)(
             table,
             PeerVerifier(
@@ -224,9 +275,14 @@ def main(argv: List[str]) -> int:
             limiter=limiter,
             hand_out=hand_out,
             proxy_factory=(_proxy_factory(config, table) if config.proxies else None),
+            grants=grants,
         )
         # The lock first, so a second start never asks for a second fingerprint.
         server.acquire()
+        # Before the socket opens: a cut whose process still lives is carried,
+        # and a file that cannot be read cuts every session instead of stopping
+        # the service.
+        carried = grants.carry()
         stand_in = stand_in_value(os.environ)
         # Set but empty is a mistake, not "unset": it must fail, never read the backend.
         if stand_in is not None:
@@ -244,6 +300,7 @@ def main(argv: List[str]) -> int:
         table.wipe()
         if server is not None:
             server.stop()
+        _close_platform()
         return 2
     except OSError as exc:
         # An error built from a message alone has no strerror; its text is the
@@ -252,17 +309,36 @@ def main(argv: List[str]) -> int:
         table.wipe()
         if server is not None:
             server.stop()
+        _close_platform()
         return 2
     stop = threading.Event()
     for name in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(name, lambda *_: stop.set())
 
-    heartbeat = beat_writer(
+    assert grants is not None and _platform is not None
+    platform = _platform
+    write_status[0] = beat_writer(
         beat_file,
         time.time,
         table.names,
         lambda: time.time() + config.max_seconds - elapsed(),
-        budget=lambda: status_budget(config, limiter, hand_out),
+        budget=lambda: status_budget(config, limiter, hand_out, grants, platform),
+    )
+    status_now = write_status[0]
+
+    def heartbeat() -> None:
+        # The sweep drops the row of a root that is gone and reads the cut file;
+        # the drop report reaches the file log even if the platform call stalls.
+        assert grants is not None
+        grants.sweep()
+        platform.report(_log)
+        status_now()
+
+    _log(
+        f"session limits session_per_hour={config.session_max_per_hour or 'none'} "
+        f"no_session_per_hour={config.no_session_max_per_hour or 'none'} "
+        f"program_pools={len(config.program_budgets)} "
+        f"cuts_carried={len(carried)} platform_log={platform.status_word}"
     )
     hour_source, minute_source = config.read_limit_sources
     _log(
@@ -295,7 +371,9 @@ def main(argv: List[str]) -> int:
             server,
             elapsed=elapsed,
             max_seconds=config.max_seconds,
-            wait=lambda seconds: _wait_for_stop(stop, server, seconds),
+            wait=lambda seconds: _wait_for_stop(
+                stop, server, seconds, tick=grants.check_cuts
+            ),
             heartbeat=heartbeat,
         )
     finally:
@@ -305,6 +383,7 @@ def main(argv: List[str]) -> int:
         except OSError:
             pass
         _log("stopped")
+        _close_platform()
     return SERVER_FAILED_EXIT if server.failed.is_set() else 0
 
 

@@ -439,7 +439,9 @@ def test_the_31st_read_of_one_service_in_an_hour_is_rate_limited(hand_rig):
     answers = spread(clock, built, FIVE[0], 31, step=100.0)
     assert [a["ok"] for a in answers[:30]] == [True] * 30
     assert answers[30] == {"ok": False, "code": "rate-limited"}
-    assert built.lines[-1].endswith(" result=rate-limited limit=hand-out-hour")
+    assert built.lines[-1].endswith(
+        " result=rate-limited limit=hand-out-hour session=-"
+    )
 
 
 def test_another_service_has_its_own_hand_out_count(hand_rig):
@@ -511,7 +513,7 @@ def test_a_read_the_read_limiter_refuses_is_not_counted_against_the_hour(hand_ri
     answers = [built.get(FIVE[0]) for _ in range(6)]
     assert [a["ok"] for a in answers] == [True, True, False, False, False, False]
     assert built.server._hand_out.usage() == {FIVE[0]: 2}
-    assert built.lines[-1].endswith("result=rate-limited limit=hour")
+    assert built.lines[-1].endswith("result=rate-limited limit=hour session=-")
 
 
 def test_a_refused_hand_out_read_is_not_counted_against_the_other_limits(hand_rig):
@@ -537,7 +539,7 @@ def test_the_hourly_total_still_applies_under_the_hand_out_bound(short_dir):
     )
     try:
         assert [built.get(s)["ok"] for s in FIVE[:3]] == [True, True, False]
-        assert built.lines[-1].endswith("result=rate-limited limit=hour")
+        assert built.lines[-1].endswith("result=rate-limited limit=hour session=-")
     finally:
         built.server.stop()
 
@@ -616,7 +618,9 @@ def test_proxy_requests_do_not_count_against_the_hand_out_hour(mixed_server):
     built.server._verifier = ToolVerifier("hands")
     assert [get()["ok"] for _ in range(3)] == [True, True, True]
     assert get() == {"ok": False, "code": "rate-limited"}
-    assert built.lines[-1].endswith(" result=rate-limited limit=hand-out-hour")
+    assert built.lines[-1].endswith(
+        " result=rate-limited limit=hand-out-hour session=-"
+    )
 
 
 # -------- the audit line: mode= --------
@@ -643,7 +647,7 @@ def test_a_refused_hand_out_read_carries_the_mode_too(rig):
     built.get(FIVE[0])
     built.get(FIVE[0])
     assert fields(built.lines[-1])["mode"] == "hand-out"
-    assert built.lines[-1].endswith("result=rate-limited limit=hour")
+    assert built.lines[-1].endswith("result=rate-limited limit=hour session=-")
 
 
 def test_the_old_fields_keep_their_order_and_meaning(rig):
@@ -651,14 +655,20 @@ def test_the_old_fields_keep_their_order_and_meaning(rig):
     built.get(FIVE[0])
     old = re.compile(
         r"^audit \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ service=\S+ pid=\d+ "
-        r"(?:mode=\S+ )?tool=\S+ result=ok$"
+        r"(?:mode=\S+ )?tool=\S+ result=ok session=-$"
     )
     assert old.fullmatch(built.lines[0])
     # A consumer that splits on spaces and reads key=value pairs sees the same
     # old keys in the same order, with one more pair.
     keys = [part.split("=")[0] for part in built.lines[0].split()[2:]]
-    assert [k for k in keys if k != "mode"] == ["service", "pid", "tool", "result"]
-    assert built.lines[0].endswith(" tool=my-llm-cli result=ok")
+    assert [k for k in keys if k != "mode"] == [
+        "service",
+        "pid",
+        "tool",
+        "result",
+        "session",
+    ]
+    assert built.lines[0].endswith(" tool=my-llm-cli result=ok session=-")
 
 
 def test_a_line_that_names_no_mode_is_unchanged(rig):
@@ -667,8 +677,8 @@ def test_a_line_that_names_no_mode_is_unchanged(rig):
     built = rig(Refuse())
     built.get(FIVE[0])
     built.get("NOPE")
-    assert built.lines[0].endswith(" tool=none result=peer-refused")
-    assert built.lines[1].endswith(" tool=none result=unknown-service")
+    assert built.lines[0].endswith(" tool=none result=peer-refused session=-")
+    assert built.lines[1].endswith(" tool=none result=unknown-service session=-")
     assert all("mode=" not in line for line in built.lines)
 
 
@@ -694,7 +704,7 @@ def test_a_proxied_request_carries_mode_proxy_and_no_value_header_query_or_body(
         r"host=\S+ path=\S+ status=\d+ req=\d+ resp=\d+ ms=\d+ result=\S+",
         line,
     )
-    assert line.endswith(" result=ok")
+    assert line.endswith(" result=ok session=-")
 
 
 def test_the_proxy_audit_line_carries_mode_proxy():
@@ -726,6 +736,7 @@ def test_the_proxy_audit_line_carries_mode_proxy():
         "resp",
         "ms",
         "result",
+        "session",
     ]
 
 
@@ -894,7 +905,9 @@ def test_a_hand_out_launcher_asking_for_a_service_outside_its_list_is_scope_refu
         built.path, json.dumps({"v": 1, "service": "alpha"}).encode() + b"\n"
     )
     assert answer == {"ok": False, "code": "peer-refused"}
-    assert built.lines[-1].endswith("tool=hands result=peer-refused why=scope")
+    assert built.lines[-1].endswith(
+        "tool=hands result=peer-refused why=scope session=-"
+    )
 
 
 # -------- the documents --------

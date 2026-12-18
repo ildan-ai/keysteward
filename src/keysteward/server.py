@@ -12,7 +12,8 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from keysteward import proxy as px
 from keysteward.errors import BrokerError
-from keysteward.peer.base import PeerVerifier
+from keysteward.grants import Grants, Placement
+from keysteward.peer.base import PeerVerdict, PeerVerifier
 from keysteward.ratelimit import (
     HAND_OUT_CEILING,
     HOUR_CEILING,
@@ -94,8 +95,11 @@ class Server:
         proxy_factory: Optional[
             Callable[[Callable[[str], None]], px.ProxyHandler]
         ] = None,
+        grants: Optional[Grants] = None,
     ) -> None:
         self._table = table
+        # Without a grants table every line reads `session=-` and nothing is cut.
+        self._grants = grants
         self._verifier = verifier
         self._services = frozenset(services)
         # What each listed tool may ask for, and what is handed out at all: the
@@ -316,6 +320,7 @@ class Server:
         code: str,
         field: Optional[str] = None,
         reason: Optional[str] = None,
+        session: str = "-",
     ) -> bytes:
         """Builds a refusal answer under the refusal bounds."""
         reply: Dict[str, object] = {"ok": False, "code": code}
@@ -327,7 +332,7 @@ class Server:
             reply["code"] = "rate-limited"
             self._note_suppressed()
         else:
-            self._audit(service, pid, tool, code, field)
+            self._audit(service, pid, tool, code, field, session=session)
         return json.dumps(reply).encode() + b"\n"
 
     def _refuse(
@@ -339,9 +344,12 @@ class Server:
         code: str,
         field: Optional[str] = None,
         reason: Optional[str] = None,
+        session: str = "-",
     ) -> None:
         """Sends a refusal answer under the refusal bounds, then drains."""
-        payload = self._refusal_payload(service, pid, tool, code, field, reason)
+        payload = self._refusal_payload(
+            service, pid, tool, code, field, reason, session
+        )
         try:
             SocketEndpoint(conn).write(payload, px.WRITE_SECONDS)
         except OSError:
@@ -412,6 +420,27 @@ class Server:
         if service not in self._scopes.get(tool, frozenset()):
             self._refuse(conn, service, verdict.pid, tool, "peer-refused", "why=scope")
             return
+        # The session is derived only for a peer and a scope that passed, so a
+        # refused probe mints no row and reads `session=-`.
+        try:
+            placement = self._place(verdict, tool)
+        except Exception as exc:
+            # Fail closed: no key is read and no upstream connection is made.
+            self._log(f"keysteward: internal error in a session ({type(exc).__name__})")
+            self._refuse(conn, service, verdict.pid, tool, "peer-refused")
+            return
+        label = placement.label if placement is not None else "-"
+        if placement is not None and placement.cut:
+            self._refuse(
+                conn,
+                service,
+                verdict.pid,
+                tool,
+                "peer-refused",
+                "why=session-cut",
+                session=label,
+            )
+            return
         if service in self._get_services:
             self._refuse(
                 conn,
@@ -420,6 +449,7 @@ class Server:
                 tool,
                 "unknown-service",
                 reason=f"{service} is a get service; ask with get",
+                session=label,
             )
             return
         try:
@@ -429,8 +459,12 @@ class Server:
                 self._sink(conn),
                 tool=tool,
                 pid=verdict.pid,
+                session=label,
+                grant=placement,
                 still_open=lambda: (
-                    not self._stopping and self._elapsed() < self._max_seconds
+                    not self._stopping
+                    and self._elapsed() < self._max_seconds
+                    and not (placement is not None and placement.cut)
                 ),
             )
         except OSError:
@@ -438,6 +472,12 @@ class Server:
         except Exception as exc:
             # Never the message: no value can ride in an exception text.
             self._log(f"keysteward: internal error in a request ({type(exc).__name__})")
+
+    def _place(self, verdict: PeerVerdict, tool: str) -> Optional[Placement]:
+        """The session or pool of a request, None when this server keeps no sessions."""
+        if self._grants is None:
+            return None
+        return self._grants.place(verdict, tool)
 
     def _serve_get(self, conn: socket.socket, line: bytes) -> None:
         try:
@@ -451,7 +491,10 @@ class Server:
 
     def _get_payload(self, conn: Any, line: bytes) -> bytes:
         """Decides a get request, audits it and builds the answer bytes."""
-        service, code, pid, tool, value, field = self._decide(conn, line)
+        placed: List[Placement] = []
+        service, code, pid, tool, value, field, session = self._decide_session(
+            conn, line, placed
+        )
         if (
             value is None
             and code in REFUSAL_CODES
@@ -464,7 +507,7 @@ class Server:
         elif value is not None:
             # An ok line followed by an expired line for the same pid means the
             # cap passed during the reply and the value was withheld at the send.
-            self._audit(service, pid, tool, "ok", mode="hand-out")
+            self._audit(service, pid, tool, "ok", mode="hand-out", session=session)
         else:
             # A read that reached the key table names its mode; a refusal made
             # before that (peer, scope, unknown service) names none.
@@ -475,6 +518,7 @@ class Server:
                 code,
                 field,
                 mode="hand-out" if code in HAND_OUT_RESULTS else None,
+                session=session,
             )
         if value is not None:
             reply: Dict[str, object] = {"ok": True, "value": value}
@@ -487,7 +531,15 @@ class Server:
             # Judged last, after the reply is built: logging and serializing take
             # time, and nothing but the send follows this check.
             payload = json.dumps({"ok": False, "code": "expired"}).encode() + b"\n"
-            self._audit(service, pid, "none", "expired")
+            self._audit(service, pid, "none", "expired", session=session)
+        elif value is not None and placed and placed[0].cut:
+            # A cut latched after the decision still ends the hand-out: this is the
+            # last look, and only the send follows it.
+            payload = json.dumps({"ok": False, "code": "peer-refused"}).encode()
+            payload += b"\n"
+            self._audit(
+                service, pid, tool, "peer-refused", "why=session-cut", session=session
+            )
         return payload
 
     def _note_suppressed(self) -> None:
@@ -518,37 +570,73 @@ class Server:
         The value only on success. The field is `limit=<bound>` for a read-limiter
         refusal and `why=<reason>` for a peer refusal that names one (Linux).
         """
+        return self._decide_session(conn, line)[:6]
+
+    def _decide_session(
+        self, conn: Any, line: bytes, placed: Optional[List[Placement]] = None
+    ) -> Tuple[str, str, int, str, Optional[str], Optional[str], str]:
+        """`_decide` and the session label the request was counted under.
+
+        `placed` receives the session row once there is one, so the caller can look
+        at its cut again right before the bytes are sent.
+        """
         service = self._parse_line(line)
         if service is None:
-            return "-", "malformed", 0, "none", None, None
+            return "-", "malformed", 0, "none", None, None, "-"
         if service not in self._services:
-            return "-", "unknown-service", 0, "none", None, None
+            return "-", "unknown-service", 0, "none", None, None, "-"
         if self._stopping or self._elapsed() >= self._max_seconds:
-            return service, "expired", 0, "none", None, None
+            return service, "expired", 0, "none", None, None, "-"
         verdict = self._verifier.verify(conn)
         tool = verdict.tool or "none"
         if not verdict.allowed:
             why = f"why={verdict.why}" if verdict.why is not None else None
-            return service, "peer-refused", verdict.pid, tool, None, why
+            return service, "peer-refused", verdict.pid, tool, None, why, "-"
         # The scope is judged only for an allowed peer, so an unlisted process
         # learns nothing about which services are get and which are proxy.
         if service not in self._scopes.get(verdict.tool or "", frozenset()):
-            return service, "peer-refused", verdict.pid, tool, None, "why=scope"
+            return service, "peer-refused", verdict.pid, tool, None, "why=scope", "-"
+        try:
+            placement = self._place(verdict, tool)
+        except Exception as exc:
+            # Fail closed: no key is read.
+            self._log(f"keysteward: internal error in a session ({type(exc).__name__})")
+            return service, "peer-refused", verdict.pid, tool, None, None, "-"
+        session = placement.label if placement is not None else "-"
+        if placed is not None and placement is not None:
+            placed.append(placement)
+        if placement is not None and placement.cut:
+            why_cut = "why=session-cut"
+            return service, "peer-refused", verdict.pid, tool, None, why_cut, session
         if service not in self._get_services:
-            return service, "proxy-only", verdict.pid, tool, None, None
-        # One step under one lock: the hand-out hour is checked first, the read
-        # limiter counts, and only then is the hour counted, so a refused read is
+            return service, "proxy-only", verdict.pid, tool, None, None, session
+        # One step under nested locks: the session's own hour is checked first,
+        # then the hand-out hour, then the read limiter counts, and each hour is
+        # counted only when everything after it admitted, so a refused read is
         # counted by none of them and two reads cannot both take the last place.
-        limit = self._hand_out.admit_through(service, self._limiter.admit_why)
+        held = placement
+
+        def shared() -> Optional[str]:
+            return self._hand_out.admit_through(service, self._limiter.admit_why)
+
+        if held is None:
+            limit = shared()
+        else:
+            limit = held.admit_through(service, shared)
         if limit is not None:
-            return service, "rate-limited", verdict.pid, tool, None, f"limit={limit}"
+            refused = f"limit={limit}"
+            return service, "rate-limited", verdict.pid, tool, None, refused, session
         value = self._table.get(service)
-        # Judged after the read, so no value leaves once the cap has passed.
+        # Judged after the read, so no value leaves once the cap has passed or the
+        # session was cut while the read was under way.
         if self._stopping or self._elapsed() >= self._max_seconds:
-            return service, "expired", verdict.pid, tool, None, None
+            return service, "expired", verdict.pid, tool, None, None, session
+        if placement is not None and placement.cut:
+            why_cut = "why=session-cut"
+            return service, "peer-refused", verdict.pid, tool, None, why_cut, session
         if value is None:
-            return service, "not-loaded", verdict.pid, tool, None, None
-        return service, "ok", verdict.pid, tool, value, None
+            return service, "not-loaded", verdict.pid, tool, None, None, session
+        return service, "ok", verdict.pid, tool, value, None, session
 
     def _parse_line(self, line: bytes) -> Optional[str]:
         """The requested service name, or None for anything but the one shape.
@@ -580,6 +668,7 @@ class Server:
         result: str,
         field: Optional[str] = None,
         mode: Optional[str] = None,
+        session: str = "-",
     ) -> None:
         # Never a value. An unknown or hostile service name is cut to a safe shape.
         shown = service if service in self._services else "-"
@@ -590,9 +679,11 @@ class Server:
         # The mode is one of two fixed words, put before `tool=` so the end of
         # the line, which readers match on, is as it was.
         kind = f" mode={mode}" if mode is not None else ""
+        # The session label is the last field, after any `limit=` or `why=`, so a
+        # reader that matches `tool=<T> result=<R>` as a substring still matches.
         self._log(
             f"audit {stamp} service={shown} pid={pid}{kind} tool={tool} "
-            f"result={result}{which}"
+            f"result={result}{which} session={session}"
         )
 
 

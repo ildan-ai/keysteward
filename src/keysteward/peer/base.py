@@ -7,8 +7,8 @@ import re
 import socket
 import stat
 import sys
-from dataclasses import dataclass
-from typing import Dict, FrozenSet, Optional, Protocol, Tuple
+from dataclasses import dataclass, field, replace
+from typing import Dict, FrozenSet, List, Optional, Protocol, Tuple
 
 from keysteward.errors import BrokerError
 from keysteward.trust import check_trusted_path
@@ -178,6 +178,11 @@ class PeerVerdict:
     pid: int
     # Why a Linux walk refused, from a closed list; never a path or a value.
     why: Optional[str] = None
+    # The processes the walk read, nearest the caller first, and the one that
+    # matched a listed program. They feed the session label and are never part
+    # of what a verdict is compared by.
+    chain: Tuple[ProcInfo, ...] = field(default=(), compare=False)
+    matched: Optional[ProcInfo] = field(default=None, compare=False)
 
     @property
     def allowed(self) -> bool:
@@ -195,6 +200,8 @@ class Step:
     why: Optional[str] = None
     # A matched process whose facts are read again before the verdict stands.
     anchor: Optional[ProcInfo] = None
+    # The process that matched, set by the walk itself and by no rule set.
+    matched: Optional[ProcInfo] = None
 
 
 CONTINUE = Step()
@@ -578,7 +585,8 @@ class PeerVerifier:
         first = self._inspector.info(pid)
         if first is None:
             return self._refused(pid, "unreadable")
-        step = self._walk(first)
+        visited: List[ProcInfo] = []
+        step = self._walk(first, visited)
         # The pid must still be the same process, so a recycled pid is no match.
         again = self._inspector.info(pid)
         if step.tool is None:
@@ -589,7 +597,7 @@ class PeerVerifier:
             return self._refused(pid, "unreadable")
         if step.anchor is not None and not self._unchanged(step.anchor):
             return self._refused(pid, "launcher-disagreement")
-        return PeerVerdict(step.tool, pid)
+        return PeerVerdict(step.tool, pid, chain=tuple(visited), matched=step.matched)
 
     def _refused(self, pid: int, why: Optional[str]) -> PeerVerdict:
         if not self._explains:
@@ -600,7 +608,7 @@ class PeerVerifier:
         """The matched ancestor, read again, is the same process with the same facts."""
         return self._inspector.info(anchor.pid) == anchor
 
-    def _walk(self, start: ProcInfo) -> Step:
+    def _walk(self, start: ProcInfo, visited: List[ProcInfo]) -> Step:
         info: Optional[ProcInfo] = start
         below: Optional[ProcInfo] = None
         hint: Optional[str] = None
@@ -609,9 +617,10 @@ class PeerVerifier:
                 return Step(why="unreadable")
             if info.uid != self._own_uid:
                 return Step(why=hint)
+            visited.append(info)
             step = self._rules.examine(info, below)
             if step.tool is not None:
-                return step
+                return replace(step, matched=info)
             if step.refused:
                 # An ancestor's environment is incidental to a reason found nearer
                 # the caller, so the nearer one is the one to fix first.

@@ -341,7 +341,7 @@ def test_windows_still_routes_service_to_its_own_handler(monkeypatch, capsys, na
 
 
 SERVICE_INSTALL_CODE = re.compile(
-    r"systemctl|systemd|LaunchAgents|LaunchDaemons|\.plist\b|crontab|"
+    r"systemctl|systemd(?!/journal/socket(?![\w-]))|LaunchAgents|LaunchDaemons|\.plist\b|crontab|"
     r"launchctl[\"',\s]+(?!managername)\w+"
 )
 
@@ -370,6 +370,8 @@ def test_no_module_for_macos_or_linux_can_install_a_service():
         "path = Path.home() / 'Library/LaunchAgents/x.plist'",
         'run(["launchctl", "bootstrap", domain, plist])',
         'run(["launchctl", "load", plist])',
+        'unit = "/etc/systemd/system/x.service"',
+        'run(["systemd-run", "x"])',
     ],
 )
 def test_the_service_scan_flags_an_installer(text):
@@ -378,6 +380,11 @@ def test_the_service_scan_flags_an_installer(text):
 
 def test_the_service_scan_allows_the_read_only_session_query():
     assert service_hits('["launchctl", "managername"]') == []
+
+
+def test_the_service_scan_allows_only_the_journal_path():
+    assert service_hits('JOURNAL = "/run/systemd/journal/socket"') == []
+    assert service_hits("/run/systemd/journal/socket-x/unit") != []
 
 
 def test_no_console_script_installs_a_service():

@@ -56,6 +56,7 @@ HELP = (
     "  stop    stop the daemon this start recorded\n"
     "  status  report whether the daemon is alive and inside its cap\n"
     "  check   validate the config offline and print the paths and where each came from\n"
+    "  cut-session  cut one agent session off (run it in a plain terminal)\n"
     "  get     print one secret to a pipe, for a listed program\n"
     "  request  send one proxied request (body on standard input; --header NAME:VALUE)\n"
     "  --contract-version  print the client contract version"
@@ -435,6 +436,42 @@ def state_dir_owner_problem(path: str) -> Optional[str]:
     return None
 
 
+def _print_session_budgets(loaded: Config) -> None:
+    """The effective session budgets and the platform log, in lines `start` and `check` share."""
+    from keysteward.platlog import make_sink
+
+    def shown(value: Optional[int]) -> str:
+        return f"{value} an hour" if value is not None else "no cap"
+
+    # With no budget configured the output is what it was before sessions existed.
+    if (
+        loaded.session_max_per_hour is not None
+        or loaded.no_session_max_per_hour is not None
+        or loaded.program_budgets
+    ):
+        _say(
+            f"session budget: {shown(loaded.session_max_per_hour)} for each agent "
+            f"session; {shown(loaded.no_session_max_per_hour)} for callers with no "
+            "session"
+        )
+    for position, name in enumerate(loaded.sanctioned, start=1):
+        if name in loaded.program_budgets:
+            _say(
+                f"  program pool p{position} ({name}): "
+                f"{loaded.program_budgets[name]} an hour for callers with no session"
+            )
+    # The cap counts proxied calls too, so it is warned about only where no
+    # service is proxied and the read limiter's total is the bound it meets.
+    cap = loaded.session_max_per_hour
+    if cap is not None and not loaded.proxies and cap > loaded.max_reads_per_hour:
+        _say(
+            f"session_max_per_hour {cap} is above "
+            f"max_reads_per_hour {loaded.max_reads_per_hour}: the total binds first"
+        )
+    if make_sink() is None:
+        _say("platform log: none")
+
+
 def _print_summary(loaded: Config) -> None:
     """What will be trusted, printed before any approval is asked for.
 
@@ -494,6 +531,7 @@ def _print_summary(loaded: Config) -> None:
                 "the minute bound binds first"
             )
         _say(f"hand_out_max_per_hour {loaded.hand_out_max_per_hour} is above {binds}")
+    _print_session_budgets(loaded)
     if loaded.proxies:
         from keysteward.config import IDLE_CEILING, PROXY_CONNECTIONS_CEILING
 
@@ -924,6 +962,9 @@ def _status_checks() -> int:
         proxy_line = _proxy_connections_line(data)
         idle_line = _proxy_idle_line(data)
         hand_out_lines, proxy_names = _class_lines(data, services)
+        from keysteward.session_cli import session_lines
+
+        grant_lines = session_lines(data)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         _say("stale: the status file is unreadable")
         _say(HINT)
@@ -953,6 +994,8 @@ def _status_checks() -> int:
         _say(proxy_line)
     if idle_line:
         _say(idle_line)
+    for line in grant_lines:
+        _say(line)
     return 0
 
 
@@ -1188,5 +1231,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     # usage refusal, as the other unimplemented verbs do.
     if verb == "check" and not windows and not rest:
         return check()
+    if verb == "cut-session" and not windows:
+        from keysteward.session_cli import cut_session
+
+        return cut_session(rest)
     _say(usage, err=True)
     return 2

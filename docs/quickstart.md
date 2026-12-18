@@ -76,6 +76,18 @@ max_reads_per_service_per_minute = 12
 # and the minute limit also apply, and the smallest of the three wins.
 hand_out_max_per_hour = 30
 
+# Optional. Calls one agent session may have admitted in the last hour, proxied
+# calls and key reads together. Whole number from 1 to 1200; absent means no cap.
+# Each session is its own count; callers with no agent ancestor are counted
+# apart, under the next key. `keysteward cut-session s1` cuts one session off.
+# session_max_per_hour = 400
+
+# Optional. The same count for every caller with no agent ancestor, as one pool.
+# Whole number from 1 to 1200; absent means no cap. A listed program may carry
+# its own `max_per_hour` (same bounds) in its [sanctioned.<name>] entry, which
+# gives it a pool of its own; an agent program's entry may not.
+# no_session_max_per_hour = 200
+
 # Optional, and only for a config with proxy services. How many proxy
 # connections one program may hold (1 to 16, default 4, never above the total),
 # the total (1 to 16, default 8) and how long a vendor may stay silent in seconds

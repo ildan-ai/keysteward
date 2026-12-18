@@ -876,7 +876,7 @@ def test_an_audit_line_names_what_happened_and_nothing_secret():
         "audit T service=alpha pid=77 ppid=0 mode=proxy tool=tool method=POST "
     )
     assert "host=api.example.com path=/v1/things status=200 req=2 resp=5" in line
-    assert line.endswith("result=ok")
+    assert line.endswith("result=ok session=-")
     assert "SHOULDNOTSHOW" not in line and "Authorization" not in line
 
 
@@ -886,7 +886,7 @@ def test_the_audit_line_of_a_refused_request_shows_no_hostile_text():
     (line,) = rig.lines
     assert "\n" not in line and "\r" not in line
     assert "service=- " in line and "method=- " in line and "path=- " in line
-    assert line.endswith("result=unknown-service")
+    assert line.endswith("result=unknown-service session=-")
 
 
 def test_the_closed_list_of_codes_is_the_documented_one():
