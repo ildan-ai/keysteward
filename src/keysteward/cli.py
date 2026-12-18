@@ -438,7 +438,7 @@ def state_dir_owner_problem(path: str) -> Optional[str]:
 
 def _print_session_budgets(loaded: Config) -> None:
     """The effective session budgets and the platform log, in lines `start` and `check` share."""
-    from keysteward.platlog import make_sink
+    from keysteward.platlog import platform_present
 
     def shown(value: Optional[int]) -> str:
         return f"{value} an hour" if value is not None else "no cap"
@@ -468,7 +468,7 @@ def _print_session_budgets(loaded: Config) -> None:
             f"session_max_per_hour {cap} is above "
             f"max_reads_per_hour {loaded.max_reads_per_hour}: the total binds first"
         )
-    if make_sink() is None:
+    if not platform_present():
         _say("platform log: none")
 
 

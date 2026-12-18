@@ -701,7 +701,7 @@ def test_a_proxied_request_carries_mode_proxy_and_no_value_header_query_or_body(
         assert mark not in line
     assert re.fullmatch(
         r"audit \S+ service=alpha pid=\d+ ppid=\d+ mode=proxy tool=\S+ method=\S+ "
-        r"host=\S+ path=\S+ status=\d+ req=\d+ resp=\d+ ms=\d+ result=\S+",
+        r"host=\S+ path=\S+ status=\d+ req=\d+ resp=\d+ ms=\d+ result=\S+ session=-",
         line,
     )
     assert line.endswith(" result=ok session=-")

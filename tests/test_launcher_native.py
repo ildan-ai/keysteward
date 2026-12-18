@@ -219,14 +219,16 @@ def test_a_sanctioned_tool_through_the_launcher_is_served_and_a_direct_run_is_no
     assert run_as(live.rig, [str(live.tool)]) == "ok"
     direct = run_as(live.rig, [interpreter_choice(), str(live.tool)])
     assert direct == "peer-refused"
-    assert live.last_audit().endswith("result=peer-refused why=interpreter-direct")
+    assert live.last_audit().endswith(
+        "result=peer-refused why=interpreter-direct session=-"
+    )
 
 
 @needs_peerpidfd
 def test_the_launcher_run_on_a_file_that_is_not_sanctioned_is_refused(live):
     other = write_tool(live.bin, "client", live.launcher, ASK)
     assert run_as(live.rig, [str(other)]) == "peer-refused"
-    assert live.last_audit().endswith("why=launcher-script-unsanctioned")
+    assert live.last_audit().endswith("why=launcher-script-unsanctioned session=-")
 
 
 # A native client of the broker: sends one request and prints the refusal code, or ok.
@@ -290,7 +292,9 @@ def test_a_listed_native_program_run_directly_is_refused_with_native_direct(
     live_native,
 ):
     assert run_as(live_native.rig, [str(live_native.binary)]) == "peer-refused"
-    assert live_native.last_audit().endswith("result=peer-refused why=native-direct")
+    assert live_native.last_audit().endswith(
+        "result=peer-refused why=native-direct session=-"
+    )
 
 
 @needs_peerpidfd
@@ -446,7 +450,7 @@ def test_a_process_that_rewrites_its_argv_to_a_sanctioned_script_is_refused(
     live, short_dir
 ):
     assert run_forger(live, short_dir) == "peer-refused"
-    assert live.last_audit().endswith("why=interpreter-direct")
+    assert live.last_audit().endswith("why=interpreter-direct session=-")
 
 
 @needs_peerpidfd
@@ -931,7 +935,7 @@ def test_a_symlink_flipped_after_launch_runs_the_genuine_file_and_is_refused(
     finally:
         child.kill()
     assert out == "peer-refused"
-    assert live.last_audit().endswith("why=launcher-disagreement")
+    assert live.last_audit().endswith("why=launcher-disagreement session=-")
 
 
 def wait_for(path: Path, seconds: float = 20) -> None:

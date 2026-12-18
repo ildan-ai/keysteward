@@ -15,6 +15,7 @@ import ctypes
 import os
 import queue
 import socket
+import stat
 import struct
 import sys
 import threading
@@ -116,34 +117,50 @@ def darwin_sink() -> Optional[Sink]:
     return write
 
 
-def journal_sink(path: str = JOURNAL_SOCKET) -> Optional[Sink]:
-    """A sink through the system journal's native datagram, or None when it is absent."""
+def journal_present(path: Optional[str] = None) -> bool:
+    """True when the system journal's native datagram socket exists; opens nothing."""
     if not sys.platform.startswith("linux"):
-        return None
+        return False
     try:
-        probe = os.stat(path)
+        return stat.S_ISSOCK(os.stat(path or JOURNAL_SOCKET).st_mode)
     except OSError:
-        return None
-    import stat as statmod
+        return False
 
-    if not statmod.S_ISSOCK(probe.st_mode):
-        return None
-    link = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
 
-    def write(category: str, line: str) -> None:
+class JournalSink:
+    """A sink through the system journal's native datagram, which it holds open."""
+
+    def __init__(self, path: str) -> None:
+        self._path = path
+        self._link = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+
+    def __call__(self, category: str, line: str) -> None:
         text = line.replace("\n", " ").encode("utf-8", "replace")[:MAX_LINE]
         entry = (
             b"PRIORITY=6\nSYSLOG_IDENTIFIER=" + IDENTIFIER.encode() + b"\n"
             b"KEYSTEWARD_CATEGORY=" + category.encode() + b"\nMESSAGE=" + text + b"\n"
         )
-        link.sendto(entry, path)
+        self._link.sendto(entry, self._path)
 
-    return write
+    def close(self) -> None:
+        self._link.close()
+
+
+def journal_sink(path: Optional[str] = None) -> Optional[Sink]:
+    """A sink through the system journal's native datagram, or None when it is absent."""
+    if not journal_present(path):
+        return None
+    return JournalSink(path or JOURNAL_SOCKET)
 
 
 def make_sink() -> Optional[Sink]:
     """The platform's sink, or None when it has none; the service starts either way."""
     return darwin_sink() or journal_sink()
+
+
+def platform_present() -> bool:
+    """Whether the platform has a log to write, found without opening any socket."""
+    return darwin_sink() is not None or journal_present()
 
 
 class PlatformLog:
@@ -221,6 +238,11 @@ class PlatformLog:
         except queue.Full:
             return
         self._writer.join(timeout=wait)
+        # A writer still blocked in the sink keeps it: closing the socket under it
+        # would turn its next send into a bad-descriptor error.
+        release = getattr(self._sink, "close", None)
+        if release is not None and not self._writer.is_alive():
+            release()
 
 
 def category_of(line: str) -> Optional[str]:

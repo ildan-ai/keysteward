@@ -572,6 +572,80 @@ def test_the_journal_sink_writes_a_native_entry_to_a_datagram_socket(
     assert data.endswith("MESSAGE=audit 2026 service=a session=s1\n")
 
 
+def open_fds():
+    return sorted(os.listdir("/dev/fd"))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix datagram")
+def test_closing_the_platform_log_closes_the_journal_socket(short_dir, monkeypatch):
+    import socket as sock
+
+    path = str(short_dir / "journal")
+    server = sock.socket(sock.AF_UNIX, sock.SOCK_DGRAM)
+    server.bind(path)
+    server.settimeout(3)
+    monkeypatch.setattr(sys, "platform", "linux")
+    before = open_fds()
+    log = platlog.PlatformLog(platlog.journal_sink(path))
+    log.emit("audit", "audit x")
+    assert server.recv(4096)
+    assert open_fds() != before
+    log.close()
+    assert open_fds() == before
+    server.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix datagram")
+def test_a_journal_is_found_without_opening_a_socket(short_dir, monkeypatch):
+    import socket as sock
+
+    path = str(short_dir / "journal")
+    server = sock.socket(sock.AF_UNIX, sock.SOCK_DGRAM)
+    server.bind(path)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a presence check opened a socket")
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sock, "socket", refuse)
+    assert platlog.journal_present(path)
+    assert not platlog.journal_present(str(short_dir / "no-journal"))
+    assert not platlog.journal_present(str(short_dir))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert not platlog.journal_present(path)
+    server.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix datagram")
+def test_check_finds_the_journal_without_opening_a_socket(
+    homes,  # noqa: F811
+    run_verb,  # noqa: F811
+    short_dir,
+    monkeypatch,
+):
+    import socket as sock
+
+    from test_operator_check import plant_config
+
+    path = str(short_dir / "journal")
+    server = sock.socket(sock.AF_UNIX, sock.SOCK_DGRAM)
+    server.bind(path)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("check opened a socket")
+
+    _, config_home, _ = homes
+    plant_config(config_home)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platlog, "darwin_sink", lambda: None)
+    monkeypatch.setattr(platlog, "JOURNAL_SOCKET", path)
+    monkeypatch.setattr(sock, "socket", refuse)
+    code, out, err = run_verb(["check"])
+    assert code == 0, err
+    assert "platform log: none" not in out
+    server.close()
+
+
 def test_the_file_is_written_before_the_platform_log_and_a_failing_sink_loses_nothing(
     monkeypatch,
 ):
