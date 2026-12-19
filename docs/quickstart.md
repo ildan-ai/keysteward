@@ -198,6 +198,26 @@ keysteward get EXAMPLE_TOOL_KEY | my-batcher --key-from-stdin
 
 A process that is not on the list gets `peer-refused`. A service the program is not listed for gets `peer-refused` too, and the broker's log line ends with `why=scope`. A name that is not configured gets `unknown-service`. After the cap, every request gets `expired`. A request past a read limit gets `rate-limited`; the log line for it ends with `limit=hour` or `limit=service-minute`, and the client prints `keysteward refused the request (rate-limited)` with no start hint.
 
+## Adding a key later
+
+To add one key to a config that already runs, put the key in your vault first (an item named like the service, with a field called `credential`), then run one command in a plain terminal. For a service the daemon calls for the program:
+
+```sh
+keysteward add NEW_API_KEY --for my-llm-cli --host api.example.com --header X-Api-Key --restart
+```
+
+For a service that hands the key to the program, give `--hand-out` in place of `--host` and `--header`. A proxy service takes `--host` and `--header`, and may take `--port`, `--value-format` (it defaults to `{key}`) and `--pass-header NAME` (repeat it for more). Name each program with `--for`; every program must already be in `[sanctioned]`. The mode is never guessed: give `--hand-out` or the proxy flags, not neither.
+
+The command adds one new service and nothing else. It refuses a service that already exists, a program that is not listed, a name outside the patterns, a 17th service and a mix of hand-out and proxy services on one program. To change an existing service or add a program, edit the config and restart as before. It edits the text of the file, so your comments and spacing stay; a file with a shape it will not edit (a multi-line string, an inline `proxy` or `sanctioned` table, a dotted key) is refused, with the exact lines to add by hand, and nothing is written.
+
+Before it writes, the command parses the result with the same code `start` uses and checks that the only change is the one service. It prints the lines it adds, who will be able to call what, and the item reference the password manager will read (the vault, the item and the field name, never a value). It then writes the file atomically and keeps the three previous copies as `config.toml.previous.1` to `.previous.3`. Without `--restart` it stops there and the key takes effect at your next start. With `--restart` it runs the same stop and start you would, with their session checks, so you approve the one password manager prompt as at any start.
+
+A restart cuts off every program for the time it takes you to approve, cuts any request in flight, and restarts the hourly budgets and the time cap. If the start fails (a refused prompt, an item that is not in the vault), the service stays down; the command exits 18 and prints the one command that puts the old config back and starts again: `keysteward add --undo --restart`. `keysteward add --undo` alone restores the newest previous copy that differs from the config and does not touch the service; each repeat goes back one more copy. Neither a copy nor `config.toml.lock` is a security control: a process of yours can rewrite them as it can rewrite the config.
+
+If the config file carries the immutable flag, or its folder cannot be written, the command says so and changes nothing. The command is not available on Windows yet; it says so and exits 15.
+
+Exit codes: 0 done, 1 refused or failed, 2 usage, 15 not available on this platform, 16 a shape it will not edit, 17 the result did not match what was asked (nothing written), 18 the change is saved and not applied. These are not part of the frozen client contract.
+
 ## 5. Stop
 
 ```sh

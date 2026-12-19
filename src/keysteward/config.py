@@ -333,6 +333,15 @@ def read_config_file(real: str) -> Dict[str, Any]:
         raise
     except OSError as exc:
         raise BrokerError(f"cannot read config {shown}: {exc.strerror}") from None
+    return parse_config_bytes(raw, shown)
+
+
+def parse_config_bytes(raw: bytes, shown: str) -> Dict[str, Any]:
+    """The parsed TOML of config bytes already read, with the loader's refusals.
+
+    `shown` is the name the refusal lines carry. The size bound is checked here
+    too, so a caller that reads the bytes itself gets the same refusal.
+    """
     if len(raw) > MAX_CONFIG_BYTES:
         raise BrokerError(f"config {shown} is larger than {MAX_CONFIG_BYTES} bytes")
     try:
@@ -774,7 +783,18 @@ def load_config(path: str, win: Optional[Win32] = None) -> Config:
         win = real_win32()
     if not on_windows:
         win = None
-    raw = read_trusted_config(path, win)
+    return config_from_raw(read_trusted_config(path, win), win)
+
+
+def config_from_raw(raw: Dict[str, Any], win: Optional[Win32] = None) -> Config:
+    """The validated config of parsed TOML: every start-time refusal, no file read.
+
+    `load_config` is this after the trusted read. A caller that holds a text it
+    has not written yet (the add command) runs the same refusals on it.
+    """
+    on_windows = PLATFORM == "win32"
+    if on_windows and win is None:
+        win = real_win32()
     for name in raw:
         if name not in CONFIG_KEYS:
             raise BrokerError(f"unknown config field {name}")
