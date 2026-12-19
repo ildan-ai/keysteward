@@ -84,6 +84,8 @@ The verb is the first argument. A command line that puts an option before the ve
 
 `keysteward` is the only command installed, and each verb is an argument of it: `keysteward get`, `keysteward request`, `keysteward start`, `keysteward stop`, `keysteward status` and `keysteward check`. A word that is not a verb is a usage error with exit code 2. Extra arguments to `start`, `stop` and `status` are a usage error.
 
+`keysteward add` is an operator verb, like `start` and `stop`, and is not part of the tool side this contract freezes. Its exit codes (0 done, 1 refused or failed, 2 usage, 15 not available on this platform, 16 a shape it will not edit, 17 the result did not match the request, 18 the change is saved and not applied) and its lines may change in a later release without a new contract version.
+
 On macOS and Linux `keysteward service` is not available. It prints `keysteward: service is available on Windows only` and exits with code 2, whatever follows it.
 
 ## The JSON error format

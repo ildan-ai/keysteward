@@ -1043,8 +1043,8 @@ FILE_CALLS = {
 PATH_METHODS = (".open", ".write_text", ".write_bytes", ".touch", ".unlink", ".rename")
 
 # Every call in the package that opens, replaces, removes or changes a file, by the
-# module and its first argument. None of them takes the config path, which `start`
-# and the daemon only read; a new call fails this list and needs a look.
+# module and its first argument. Only the add command's calls write the config,
+# which `start` and the daemon only read; a new call fails this list and needs a look.
 KNOWN_FILE_CALLS = {
     "audit: os.open(tmp)",
     "audit: os.replace(tmp)",
@@ -1090,6 +1090,22 @@ KNOWN_FILE_CALLS = {
     "launcher_cmd: os.chmod(launcher)",
     "launcher_cmd: os.replace(temporary)",
     "launcher_cmd: os.unlink(temporary)",
+    # The add command is the one operator verb that writes the config: it reads it
+    # through the trusted walk, takes a lock file beside it, writes the new text
+    # and a copy to temp files in its folder, shifts three previous copies and
+    # renames the new text over it. `start` and the daemon never do.
+    "keyadd: open(real)",
+    "keyadd: os.open(folder)",
+    "keyadd: os.open(path)",
+    "keyadd: os.open(real + '.lock')",
+    "keyadd: os.open(real)",
+    "keyadd: os.replace(_slot(real, number))",
+    "keyadd: os.replace(made[0])",
+    "keyadd: os.replace(made[1])",
+    "keyadd: os.replace(temp)",
+    "keyadd: os.unlink(_slot(real, chosen))",
+    "keyadd: os.unlink(_slot(real, number))",
+    "keyadd: os.unlink(path)",
 }
 
 

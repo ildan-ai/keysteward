@@ -56,6 +56,8 @@ HELP = (
     "  stop    stop the daemon this start recorded\n"
     "  status  report whether the daemon is alive and inside its cap\n"
     "  check   validate the config offline and print the paths and where each came from\n"
+    "  add     add one key to the config, and with --restart apply it "
+    "(run it in a plain terminal)\n"
     "  cut-session  cut one agent session off (run it in a plain terminal)\n"
     "  get     print one secret to a pipe, for a listed program\n"
     "  request  send one proxied request (body on standard input; --header NAME:VALUE)\n"
@@ -1217,6 +1219,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     if verb == "service" and not windows:
         _say("keysteward: service is available on Windows only", err=True)
         return 2
+    if verb == "add":
+        from keysteward.keyadd import run as add
+
+        return add(rest)
     if windows:
         handled = cli_windows.run(verb, rest)
         if handled is not None:
