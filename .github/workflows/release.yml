@@ -34,6 +34,9 @@ jobs:
   test:
     name: Test gate
     runs-on: ${{ matrix.os }}
+    # The same suite as ci.yml, bounded the same way: a stuck run ends in 30
+    # minutes and the stacks are in the log, instead of holding the release.
+    timeout-minutes: 30
     strategy:
       fail-fast: true
       matrix:

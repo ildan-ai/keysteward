@@ -137,6 +137,9 @@ jobs:
   pytest:
     name: Pytest (${{ matrix.os }} / Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
+    # The longest hosted run is under 12 minutes. A run past 30 is stuck, and
+    # the default would hold the runner for six hours with no stack in the log.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
