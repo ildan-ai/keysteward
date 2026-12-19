@@ -146,6 +146,10 @@ def test_no_current_page_installs_the_old_distribution(name):
     assert "pypi.org/project/ildan-keysteward" not in body, name
 
 
+# The release that gave the product one name; its changelog section lists the removals.
+RENAME_RELEASE = "3.0.0"
+
+
 def project_version() -> str:
     with (REPO / "pyproject.toml").open("rb") as handle:
         return str(tomllib.load(handle)["project"]["version"])
@@ -154,7 +158,7 @@ def project_version() -> str:
 def test_the_old_rehearsal_selector_is_said_to_be_refused_not_ignored():
     pages = {
         "README.md": text("README.md"),
-        "CHANGELOG.md": changelog_section(project_version()),
+        "CHANGELOG.md": changelog_section(RENAME_RELEASE),
     }
     for name, body in pages.items():
         lines = [ln for ln in body.splitlines() if OLD_REHEARSAL_VARIABLE in ln]
@@ -246,7 +250,8 @@ def test_the_changelog_section_is_for_the_version_in_the_project_file():
     lines = text("CHANGELOG.md").splitlines()
     headings = [ln.strip() for ln in lines if ln.startswith("## [")]
     assert headings[0] == f"## [{version}]"
-    assert headings[1] == "## [2.0.0]"
+    assert headings[1] == f"## [{RENAME_RELEASE}]"
+    assert headings[2] == "## [2.0.0]"
 
 
 @pytest.mark.parametrize(
@@ -274,16 +279,16 @@ def test_the_changelog_section_is_for_the_version_in_the_project_file():
     ],
 )
 def test_the_changelog_lists_each_breaking_change_of_the_release(phrase):
-    assert phrase in changelog_section(project_version()), phrase
+    assert phrase in changelog_section(RENAME_RELEASE), phrase
 
 
 @pytest.mark.parametrize("old", OLD_SCRIPTS)
 def test_the_changelog_names_each_removed_command(old):
-    assert f"`{old}`" in changelog_section(project_version())
+    assert f"`{old}`" in changelog_section(RENAME_RELEASE)
 
 
-def test_the_release_version_is_3_0_0_everywhere_it_is_stated():
+def test_the_release_version_is_3_1_0_everywhere_it_is_stated():
     with (REPO / "pyproject.toml").open("rb") as handle:
         project = tomllib.load(handle)["project"]
-    assert project["version"] == "3.0.0"
+    assert project["version"] == "3.1.0"
     assert project["name"] == "keysteward"

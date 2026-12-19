@@ -2,6 +2,32 @@
 
 All notable changes are recorded here. The format follows Keep a Changelog and the project follows Semantic Versioning.
 
+## [3.1.0]
+
+This release adds an hourly budget and a label for each agent session, a verb that cuts one session off, and a verb that adds a key to the config. With the new config keys absent, the service admits and refuses exactly as 3.0.0 does, and the client contract stays at version 2.
+
+### Added
+
+- Session grants. Every audit line ends with `session=<label>`, and a line `grant <time> session=<label> event=... kind=... root=...` records the life of each session. Two optional top-level config keys, `session_max_per_hour` and `no_session_max_per_hour`, and an optional `max_per_hour` field on a program's `[sanctioned.<name>]` entry give each agent session, the callers with no session and a listed program its own hourly budget. A refusal by a budget is `limit` or `rate-limited` with the new bounds `session-hour` and `pool-hour`. With the keys absent the broker admits and refuses as before.
+- `keysteward cut-session LABEL` cuts one agent session off. A cut refuses the session's next request as `peer-refused` with `why=session-cut`, ends a streamed answer at its next chunk, survives a restart for as long as the session's process lives, and cannot be lifted by any verb.
+- The status file gains `sessions` and `platform_log`, and `status` prints one line per session and pool.
+- Every audit and grant line is also written to unified logging on macOS and to the system journal on Linux where it is present.
+- `keysteward add SERVICE --for PROGRAM ... (--hand-out | --host HOST --header NAME)` adds one new key to the config in one command: the name in `services`, its `[proxy.<SERVICE>]` table or `get_services` entry, and its name in each named program's list. It edits the text in place, so comments and spacing stay, and it refuses to write unless the config parsed from the new text differs from the old one by exactly that service. It prints the lines it adds, who will be able to call what, and the item reference the password manager will read, never a value. It refuses an agent session, an existing service, an unlisted program, a 17th service and the mix of hand-out and proxy services on one program. A shape it will not edit is refused with the lines to add by hand and exit code 16.
+- `--restart` runs `stop` and `start` after the write, with their own session checks, so one password manager prompt approves the new key. A stop that does not finish ends the command with no start. A failed start exits 18 and prints `keysteward add --undo --restart`.
+- `keysteward add --undo` puts the newest previous copy back. The command keeps three previous copies as `config.toml.previous.1` to `.previous.3`, written before the config is replaced, and a `config.toml.lock` file serialises two adds.
+- A config the operator has locked with the immutable flag (macOS or Linux), a config that is a symbolic link and a folder that cannot be written are refused with one line before anything changes.
+- On Windows `add` prints that it is not available and exits 15.
+
+### Changed
+
+- A streamed answer now ends at its next chunk when the service stops or passes its cap, as well as on a cut.
+- A config that sets either new key or the program field is refused by a release without session grants as an unknown field, so remove them before going back. The client contract stays at version 2.
+- The config loader is split into reading and validating, with no change in what it accepts or refuses, so `add` can run the start-time validation on text it has not written yet.
+- A request the macOS peer check refuses now carries a reason word from a closed list in its audit line, as it already did on Linux. The caller still gets only `peer-refused`.
+- Every line the service writes to its log that is not an audit line now begins with a UTC time. Audit lines are unchanged.
+- When the password manager fails a read, the log shows its error as words from a fixed list of its own words and the names in the config, never its text, so a value it should not print cannot reach the log. Any other word shows as `?`.
+- `docs/quickstart.md` names the Python start forms that the peer check refuses.
+
 ## [3.0.0]
 
 This release has one name. It removes, on purpose, every command name, variable, file location and line of text that carried the previous product name, and it raises the client contract to version 2. The key protections, the request protocol, the config keys and the exit codes are unchanged. Read "Removed" and "Changed" before you upgrade. The README section "Moving from 2.x" has the steps and the table of old and new names; stay on 2.0.0 (`pip install "keysteward<3"`) until you have done them. The product is still a local credential broker.

@@ -219,7 +219,7 @@ def test_the_project_file_names_the_new_distribution_and_version():
     with (REPO / "pyproject.toml").open("rb") as handle:
         project = tomllib.load(handle)["project"]
     assert project["name"] == "keysteward"
-    assert project["version"] == "3.0.0"
+    assert project["version"] == "3.1.0"
 
 
 def test_this_file_names_an_old_name_only_inside_its_allow_list():
