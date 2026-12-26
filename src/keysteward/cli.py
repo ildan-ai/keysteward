@@ -537,6 +537,7 @@ def _print_summary(loaded: Config) -> None:
     if loaded.proxies:
         from keysteward.config import IDLE_CEILING, PROXY_CONNECTIONS_CEILING
 
+        _say(_rate_words(loaded.limits.per_hour, loaded.limits.per_service_per_minute))
         _say(
             f"proxy connections: {loaded.limits.connections} at once "
             f"({loaded.proxy_connections_source}), "
@@ -961,6 +962,7 @@ def _status_checks() -> int:
         if not (math.isfinite(beat) and math.isfinite(cap_at)):
             raise ValueError("not a finite time")
         budget = _budget_line(data, services)
+        rate_line = _proxy_rate_line(data)
         proxy_line = _proxy_connections_line(data)
         idle_line = _proxy_idle_line(data)
         hand_out_lines, proxy_names = _class_lines(data, services)
@@ -992,6 +994,8 @@ def _status_checks() -> int:
         _say(line)
     if proxy_names is not None:
         _say(f"proxy services: {', '.join(proxy_names) if proxy_names else 'none'}")
+    if rate_line:
+        _say(rate_line)
     if proxy_line:
         _say(proxy_line)
     if idle_line:
@@ -1113,6 +1117,36 @@ def _class_lines(
             "(as of the last beat)",
         ],
         groups["proxy"],
+    )
+
+
+def _rate_words(hour: int, minute: int) -> str:
+    """The proxy rate, in the one line `start`, `check` and `status` share."""
+    from keysteward.config import PROXY_CEILING_PER_HOUR, PROXY_CEILING_PER_MINUTE
+
+    return (
+        f"proxy rate: {hour} calls an hour, {minute} a minute per service; "
+        f"max {PROXY_CEILING_PER_HOUR} and {PROXY_CEILING_PER_MINUTE}"
+    )
+
+
+def _proxy_rate_line(data: Dict[str, object]) -> Optional[str]:
+    """The proxy rate line, or None when the broker did not report one.
+
+    A field of the wrong shape or a number out of range is a file that cannot be
+    trusted and raises ValueError, like the budget fields.
+    """
+    from keysteward.config import PROXY_CEILING_PER_HOUR, PROXY_CEILING_PER_MINUTE
+
+    if "proxy_rate" not in data:
+        return None
+    field = data["proxy_rate"]
+    if not isinstance(field, dict) or set(field) != {"hour", "service_minute"}:
+        raise ValueError("proxy_rate is not the two bounds")
+    # A `[limits]` table may lower either to any whole number above 0.
+    return _rate_words(
+        _count(field["hour"], 1, PROXY_CEILING_PER_HOUR),
+        _count(field["service_minute"], 1, PROXY_CEILING_PER_MINUTE),
     )
 
 

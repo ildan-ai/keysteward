@@ -43,6 +43,13 @@ MAX_SERVICES = 16
 # address, an email or an id. It never starts with a dash, so op cannot read it
 # as a flag.
 ACCOUNT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,127}")
+# The proxy's two rates and their ceilings. A ceiling fixed in the code and read
+# from nowhere else still holds when the config file is hostile. Each default is
+# the `ProxyLimits` one.
+PROXY_HOUR_KEY = "proxy_max_per_hour"
+PROXY_CEILING_PER_HOUR = 4800
+PROXY_MINUTE_KEY = "proxy_max_per_minute"
+PROXY_CEILING_PER_MINUTE = 240
 CONFIG_KEYS = frozenset(
     {
         "services",
@@ -66,14 +73,34 @@ CONFIG_KEYS = frozenset(
         HAND_OUT_KEY,
         SESSION_KEY,
         NO_SESSION_KEY,
+        PROXY_HOUR_KEY,
+        PROXY_MINUTE_KEY,
     }
 )
 # Fields that mean something only to the Windows service; elsewhere they are refused.
 WINDOWS_ONLY_KEYS = ("user_sid",)
+# Each proxy rate key with the `[limits]` field it replaces, its ceiling and the
+# words a refusal calls it by.
+PROXY_RATES = (
+    (PROXY_HOUR_KEY, "per_hour", PROXY_CEILING_PER_HOUR, "calls an hour"),
+    (
+        PROXY_MINUTE_KEY,
+        "per_service_per_minute",
+        PROXY_CEILING_PER_MINUTE,
+        "calls a minute",
+    ),
+)
 # Keys the Unix broker reads and the Windows service refuses: no service there
 # hands out a key, nothing there reads a program list, and no chain of
 # processes is read there to derive a session.
-UNIX_ONLY_KEYS = ("get_services", "agent_programs", SESSION_KEY, NO_SESSION_KEY)
+UNIX_ONLY_KEYS = (
+    "get_services",
+    "agent_programs",
+    SESSION_KEY,
+    NO_SESSION_KEY,
+    PROXY_HOUR_KEY,
+    PROXY_MINUTE_KEY,
+)
 # Why each of those is refused on Windows, in the walk.
 WINDOWS_KEY_REFUSALS = {
     "get_services": (
@@ -89,6 +116,10 @@ WINDOWS_KEY_REFUSALS = {
         f"{NO_SESSION_KEY} is not accepted on Windows; "
         "no chain of processes is read there"
     ),
+    **{
+        key: f"{key} is not accepted on Windows; no session budget can hold there"
+        for key, *_ in PROXY_RATES
+    },
 }
 # The field a program entry may carry: its own hourly budget for callers with no
 # agent ancestor.
@@ -736,6 +767,34 @@ def _limits(raw: Dict[str, Any]) -> ProxyLimits:
     return ProxyLimits(**chosen)
 
 
+def _budgeted_rate(
+    limits: ProxyLimits, session_cap: Optional[int], no_session_cap: Optional[int]
+) -> None:
+    """A rate above the default needs both budgets, a session's at most half the hour.
+
+    Without them one runaway session could take the whole raised number.
+    """
+    if (
+        limits.per_hour <= DEFAULT_LIMITS.per_hour
+        and limits.per_service_per_minute <= DEFAULT_LIMITS.per_service_per_minute
+    ):
+        return
+    if session_cap is None or no_session_cap is None:
+        caps = ((SESSION_KEY, session_cap), (NO_SESSION_KEY, no_session_cap))
+        missing = [key for key, cap in caps if cap is None]
+        raise BrokerError(
+            f"a proxy rate above the default ({DEFAULT_LIMITS.per_hour} an hour, "
+            f"{DEFAULT_LIMITS.per_service_per_minute} a minute) also needs "
+            f"{' and '.join(missing)}"
+        )
+    half = limits.per_hour // 2
+    if session_cap > half:
+        raise BrokerError(
+            f"{SESSION_KEY} must be at most {half}, half of the proxy's calls an "
+            "hour, when the proxy rate is above the default"
+        )
+
+
 def _user_sid(raw: Dict[str, Any]) -> str:
     sid = raw.get("user_sid")
     if sid is None:
@@ -840,6 +899,16 @@ def config_from_raw(raw: Dict[str, Any], win: Optional[Win32] = None) -> Config:
             raise BrokerError(
                 f"{IDLE_KEY} and [limits] idle_seconds both set the idle limit; set one"
             )
+        for key, field_name, ceiling, unit in PROXY_RATES:
+            if key not in raw:
+                continue
+            if field_name in table:
+                raise BrokerError(
+                    f"{key} and [limits] {field_name} both set the proxy's {unit}; "
+                    "set one"
+                )
+            chosen: Dict[str, Any] = {field_name: checked_limit(key, raw[key], ceiling)}
+            limits = replace(limits, **chosen)
         if PER_PROGRAM_KEY in raw:
             per_program = checked_limit(
                 PER_PROGRAM_KEY, raw[PER_PROGRAM_KEY], PROXY_CONNECTIONS_CEILING
@@ -869,6 +938,7 @@ def config_from_raw(raw: Dict[str, Any], win: Optional[Win32] = None) -> Config:
         if NO_SESSION_KEY in raw
         else None
     )
+    _budgeted_rate(limits, session_cap, no_session_cap)
     markers: Tuple[str, ...] = ()
     if "agent_env_markers" in raw:
         markers = _name_list(raw, "agent_env_markers", AGENT_MARKER_NAME, 64)

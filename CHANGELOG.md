@@ -4,7 +4,7 @@ All notable changes are recorded here. The format follows Keep a Changelog and t
 
 ## [3.1.0]
 
-This release adds an hourly budget and a label for each agent session, a verb that cuts one session off, and a verb that adds a key to the config. With the new config keys absent, the service admits and refuses exactly as 3.0.0 does, and the client contract stays at version 2.
+This release adds an hourly budget and a label for each agent session, a verb that cuts one session off, a verb that adds a key to the config, and two settings for the proxy's call rate. With the new config keys absent, the service admits and refuses exactly as 3.0.0 does, and the client contract stays at version 2.
 
 ### Added
 
@@ -17,6 +17,7 @@ This release adds an hourly budget and a label for each agent session, a verb th
 - `keysteward add --undo` puts the newest previous copy back. The command keeps three previous copies as `config.toml.previous.1` to `.previous.3`, written before the config is replaced, and a `config.toml.lock` file serialises two adds.
 - A config the operator has locked with the immutable flag (macOS or Linux), a config that is a symbolic link and a folder that cannot be written are refused with one line before anything changes.
 - On Windows `add` prints that it is not available and exits 15.
+- Two optional top-level config keys set the proxy's call rate: `proxy_max_per_hour` (1 to 4,800, default 1,200) and `proxy_max_per_minute` for one service (1 to 240, default 60). A rate above the default is refused unless `session_max_per_hour` and `no_session_max_per_hour` are both set and the session budget is at most half of the hour. `start`, `check` and `status` print both numbers. Windows refuses both keys. A release without these keys refuses a config that sets them, so remove them before going back.
 
 ### Changed
 
