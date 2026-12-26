@@ -46,6 +46,10 @@ keysteward = ["py.typed", "_native/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A test still running after this many seconds prints every thread's stack, so
+# a hang in CI leaves its cause in the log. It reports and does not stop the run;
+# the job's own time limit does that.
+faulthandler_timeout = 300
 markers = [
     "mac_only: needs the macOS kernel interfaces",
     "linux_only: needs Linux",
