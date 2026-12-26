@@ -96,6 +96,14 @@ hand_out_max_per_hour = 30
 # max_proxy_connections = 8
 # proxy_idle_seconds = 120
 
+# Optional, and only for a config with proxy services. Proxied calls allowed in
+# the last hour across all services (1 to 4800, default 1200) and in the last
+# minute for one service (1 to 240, default 60). Above either default, both
+# session_max_per_hour and no_session_max_per_hour are required, and the first
+# may be at most half of the hour.
+# proxy_max_per_hour = 1200
+# proxy_max_per_minute = 60
+
 # The services whose key a listed program may hold, because the program has to
 # hold the value (it puts it in a child's environment, say) or because the
 # target is loopback, which the proxy refuses.
@@ -143,7 +151,7 @@ A listed program lists hand-out services or proxy services, never both. A progra
 
 The string form of `[sanctioned]` is refused: each listed program is its own `[sanctioned.<name>]` table with `path` (absolute) and `services` (1 to 16 names from `services`). A program can ask only for the services it lists; asking for another service is refused as `peer-refused`, and the broker's log line ends with `why=scope`, for `get` and for `request` alike.
 
-The two read limits are not clamped: a value past its ceiling, below 1 or not a whole number refuses the start with one line that names the key and the bound, and no part of the config takes effect. The ceilings are in the code and no file or variable raises them. They apply on macOS and Linux; on Windows both keys are refused. A `[limits]` table can only lower the proxy bounds (each entry up to its built-in ceiling) and needs at least one `[proxy.<SERVICE>]` table. A change reaches the running broker only after you stop it and start it again. `start` prints the numbers in force, after the listed programs and before the approval, and the daemon logs them once.
+The two read limits are not clamped: a value past its ceiling, below 1 or not a whole number refuses the start with one line that names the key and the bound, and no part of the config takes effect. The ceilings are in the code and no file or variable raises them. They apply on macOS and Linux; on Windows both keys are refused. A `[limits]` table can only lower the proxy bounds (each entry up to its built-in ceiling) and needs at least one `[proxy.<SERVICE>]` table; the two proxy rates are raised only by the top-level keys `proxy_max_per_hour` and `proxy_max_per_minute`. A change reaches the running broker only after you stop it and start it again. `start` prints the numbers in force, after the listed programs and before the approval, and the daemon logs them once.
 
 Unknown fields are refused, so a key cannot ride in the config and the config cannot name the program that reads the keys. The password manager program is the `op` found on `PATH`, and it is checked as the running process on macOS and required to be root-owned under root-owned folders on Linux.
 

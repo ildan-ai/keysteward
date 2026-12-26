@@ -185,6 +185,10 @@ def status_budget(
     if platform is not None:
         data["platform_log"] = platform.status_word
     if config.proxies:
+        data["proxy_rate"] = {
+            "hour": config.limits.per_hour,
+            "service_minute": config.limits.per_service_per_minute,
+        }
         data["proxy_connections"] = {
             "limit": config.limits.connections,
             "source": config.proxy_connections_source,
@@ -353,6 +357,10 @@ def main(argv: List[str]) -> int:
         f"source={config.hand_out_source}"
     )
     if config.proxies:
+        _log(
+            f"proxy rate calls_per_hour={config.limits.per_hour} "
+            f"calls_per_service_per_minute={config.limits.per_service_per_minute}"
+        )
         _log(
             "proxy limits "
             f"per_program={config.limits.per_tool_connections} "

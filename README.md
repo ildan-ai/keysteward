@@ -86,6 +86,17 @@ proxy_idle_seconds = 600
 - `max_proxy_connections_per_program` is how many of those one program may hold, from 1 to 16, default 4. It may not be above the total in force (that is refused, not cut down), and it may not be set together with `[limits] per_tool_connections`. It caps one program and reserves nothing for any other: a program whose number equals the total can take every connection, and `start` and `check` then print `one program can hold every proxy connection`.
 - `proxy_idle_seconds` is how long a vendor may stay silent before the call is cut, from 30 to 900, default 120. It covers the wait for the answer and the wait between chunks of a streamed answer, and it may not be set together with `[limits] idle_seconds`. It never outlasts the 15-minute total of one request. The body read from the calling program and the send of the answer to it stay at 120 seconds, or at the key if that is lower, so a client that stalls is cut as before. A stuck call holds one proxy connection and one handler for up to the set time.
 
+The proxy also counts calls: at most 1,200 an hour over all proxy services and 60 a minute for one service. Two optional top-level keys set those two numbers, up to ceilings fixed in the code. They follow the same rules as the three above: read from the config file alone, refused and never clamped when wrong, and refused on Windows.
+
+```toml
+proxy_max_per_hour = 3000          # 1 to 4,800, default 1,200
+proxy_max_per_minute = 180         # for one service, 1 to 240, default 60
+session_max_per_hour = 1000        # needed once either rate is above its default
+no_session_max_per_hour = 200      # needed once either rate is above its default
+```
+
+A rate above the default needs a budget, so that one runaway session cannot take the whole number. With `proxy_max_per_hour` above 1,200 or `proxy_max_per_minute` above 60, both `session_max_per_hour` and `no_session_max_per_hour` must be set, and `session_max_per_hour` may be at most half of the proxy's calls an hour; `start` and `check` refuse anything else with one line that names what is missing or too high. Neither key may be set together with its `[limits]` field (`per_hour`, `per_service_per_minute`). `start`, `check` and `keysteward status` print the two numbers in force. The count is of calls, not money.
+
 A connection past the total is refused with `busy`, and one past a program's number with `limit`, both before the body is read; the `request` command then exits 11 and nothing is queued. The audit line of every refusal that is `limit` or `busy` ends with `limit=<bound>`, one of `broker-connections`, `program-connections`, `service-minute`, `hour`, `idle`, `total-time` or `response-size`; the field holds a fixed word and never a value, header or body. The broker serves at most 24 connections at once, a fixed number: it is the highest proxy total plus eight, so proxy connections alone cannot use every handler, but it does not set any aside for hand-out reads. `keysteward status` prints the effective total, the per-program number and the idle bound, each with whether it came from the config or the default.
 
 ## What a hand-out gives up
