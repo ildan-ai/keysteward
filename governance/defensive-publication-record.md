@@ -18,5 +18,6 @@ This file tracks where each keysteward release is archived, so there is a citabl
 | 2.0.0 | signed tag `v2.0.0`, commit 1b462d50fa9dca7ac076be99479e81c3fb2b9f3e | published 2026-12-11 (UTC) as `keysteward` | not yet deposited | not yet archived |
 | 3.0.0 | signed tag `v3.0.0`, commit 6ff6fdd114459513ee62ae841fd7b5ee31d0d2d6 | published 2026-12-11 (UTC) as `keysteward` | not yet deposited | not yet archived |
 | 3.1.0 | not yet tagged | not yet published | not yet deposited | not yet archived |
+| 3.1.1 | not yet tagged | not yet published | not yet deposited | not yet archived |
 
 Fill the row when each step is done. A step that is skipped on purpose is written as skipped, with the reason, and not left blank.

@@ -4,29 +4,33 @@
 
 Docs: [PyPI](https://pypi.org/project/keysteward/) | [Quickstart](./docs/quickstart.md) | [Threat model](./docs/threat-model.md) | [CHANGELOG](./CHANGELOG.md) | [Security](./SECURITY.md) | [Contributing](./CONTRIBUTING.md)
 
-**A local credential broker.** keysteward is a small local daemon that holds named secrets in memory and serves them only to programs you listed. By default it makes the call for the program (proxy mode), so the program never holds the key, and for a service you put in `get_services` it hands the key to the program. It reads the secrets from your password manager once, after one approval, keeps them in process memory only, and stops itself at an hour cap. The first backend is 1Password.
+**A local credential broker.** keysteward is a small local daemon that holds named secrets in memory and serves them to the programs you listed (on macOS this list guards against accidents; see Known limit on macOS below). By default it makes the call for the program (proxy mode), so the program never holds the key, and for a service you put in `get_services` it hands the key to the program. It reads the secrets from your password manager once, after one approval, keeps them in process memory only, and stops itself at an hour cap. The first backend is 1Password.
 
-Status: 3.1.0. macOS and Linux serve; Windows does not serve in this release. Linux needs kernel 6.5 or later; an older kernel is refused with `why=kernel` and the version it runs. Version 3.0.0 gave the product one name, and the section "Moving from 2.x" below and [the CHANGELOG](CHANGELOG.md) list what changed there and in 3.1.0. The Linux layer was measured on a real Ubuntu 24.04 machine (`docs/linux-measurement-record.md`). It needs Yama `ptrace_scope` 2 and an `op` that is root-owned under root-owned folders, as 1Password's Ubuntu package installs it; a machine that does not match is refused with its reason. On Linux every listed program, a native executable included, is matched only when it was started through a small native launcher (a Python tool names it on its first line, a native program is run as `ks-launch /path/to/program`; see the quickstart); a pure wheel has no launcher and serves nobody on Linux.
+Status: 3.1.1. macOS and Linux serve; Windows does not serve in this release. Linux needs kernel 6.5 or later; an older kernel is refused with `why=kernel` and the version it runs. Version 3.0.0 gave the product one name, and the section "Moving from 2.x" below and [the CHANGELOG](CHANGELOG.md) list what changed there and since. The Linux layer was measured on a real Ubuntu 24.04 machine (`docs/linux-measurement-record.md`). It needs Yama `ptrace_scope` 2 and an `op` that is root-owned under root-owned folders, as 1Password's Ubuntu package installs it; a machine that does not match is refused with its reason. On Linux every listed program, a native executable included, is matched only when it was started through a small native launcher (a Python tool names it on its first line, a native program is run as `ks-launch /path/to/program`; see the quickstart); a pure wheel has no launcher and serves nobody on Linux.
+
+## Known limit on macOS
+
+On macOS the list of programs helps prevent accidental use. It is not a barrier against software running under your account: such software can get itself counted as a listed program. For a proxy service the reply does not carry the raw key, but that software can still make any call a listed program is allowed to make, within the service's limits. For a service in `get_services` it can obtain the key itself. Once a key has been handed out, the service cannot control how it is used. Releases before 3.1.1 described the macOS check as stronger than it is. See [the threat model](docs/threat-model.md).
 
 ## Why it exists
 
 Command line tools that call model APIs, cloud APIs or other services want an API key. The usual answers all leave the key somewhere a stray process can read it: a dotfile, a shell export, a project `.env`, a config the tool wrote for itself.
 
-keysteward keeps the key in one process and answers a one-line request on a private Unix socket on Linux and over a Mach service on macOS, either by making the call for the program (proxy mode) or by returning the key (get mode). The key is never on disk. It asks the operating system who sent each request, and it answers only a process whose program is on your list. When the cap passes, or the daemon is stopped, the keys are overwritten and nothing can read them until you start it again.
+keysteward keeps the key in one process and answers a one-line request on a private Unix socket on Linux and over a Mach service on macOS, either by making the call for the program (proxy mode) or by returning the key (get mode). The key is never on disk. It asks the operating system which process sent each request, and it refuses a process that does not pass as a program on your list. When the cap passes, or the daemon is stopped, the keys are overwritten and nothing can read them until you start it again.
 
 ## What it is, and what it is not
 
 It is:
 
 - A local daemon, started by you, in a plain terminal, with one approval prompt from your password manager.
-- A peer check on every request: the kernel names the sending process of each request, and the caller or an ancestor within a fixed depth must run a program on your list, by its real path, owned by you and writable by no one else, and a program may ask only for the services it is listed for.
+- A peer check on every request: the kernel names the sending process of each request, and the caller or an ancestor within a fixed depth must run a program on your list, by its real path, owned by you and writable by no one else, and a program may ask only for the services it is listed for. On macOS this catches mistakes and is not a security boundary against software running under your account.
 - Fail closed: no listed tool, a changed file, an interpreter flag that runs other code, or an injection variable in the environment means no key.
 - Zero runtime dependencies. It uses only the Python standard library.
 
 It is not:
 
 - A password manager, a secrets store, a general network proxy or a replacement for your operating system's keychain. In proxy mode it calls one configured host for a listed program, over TLS, and routes nothing else.
-- Isolation from a hostile process running as your own user. A process that can rewrite a listed tool, or that you let run as you with enough rights, can ask for what that tool can ask for. See [the threat model](docs/threat-model.md).
+- Isolation from a hostile process running as your own user. On macOS such a process can get itself counted as a listed program. On Linux a process that can rewrite a listed tool, or that you let run as you with enough rights, can ask for what that tool can ask for. See [the threat model](docs/threat-model.md).
 - A way to give a key to a person at a terminal. The client refuses to print a key to a terminal.
 
 ## Consent at kickoff
@@ -109,25 +113,25 @@ Keep the services keysteward reads in one dedicated vault used for nothing else,
 
 ## How it differs from nearby tools
 
-A password manager's own command line asks you to approve each use and hands the value to whoever invoked it. An SSH agent holds one kind of key and checks who connects only loosely. A credential-injecting gateway sits on the network path and rewrites requests. keysteward is none of these: it holds many named values, identifies the local caller by the operating system, by default makes the call itself for a proxy service, and hands a key out only for a service you list in `get_services`. The allow-list is judged by real path, interpreter flags and injection variables are refused, peer identity comes from the kernel, the backend program is verified as the running process on macOS or as a root-owned file on Linux, and starting inside an agent session is refused. No claim is made that this is the first or the only such tool.
+A password manager's own command line asks you to approve each use and hands the value to whoever invoked it. An SSH agent holds one kind of key and checks who connects only loosely. A credential-injecting gateway sits on the network path and rewrites requests. keysteward is none of these: it holds many named values, checks which local program is calling (on macOS this guards against accidents), by default makes the call itself for a proxy service, and hands a key out only for a service you list in `get_services`. The allow-list is judged by real path, interpreter flags and injection variables are refused, the calling process is named by the kernel, the backend program is verified as the running process on macOS or as a root-owned file on Linux, and starting inside an agent session is refused. No claim is made that this is the first or the only such tool.
 
 These are the closest public projects found, described as a snapshot from reading their public pages; no claim of first or only is made.
 
 | Project | What it does | How this tool differs |
 | --- | --- | --- |
-| [sefko](https://github.com/nklmilojevic/sefko) | Keeps tokens in locked memory and serves aliases to same-user callers, checking the user ID only. | keysteward checks the calling program by real path against an allow-list and verifies the backend program. |
+| [sefko](https://github.com/nklmilojevic/sefko) | Keeps tokens in locked memory and serves aliases to same-user callers, checking the user ID only. | keysteward checks the calling program by real path against an allow-list (on macOS this guards against accidents) and verifies the backend program. |
 | [secretd](https://github.com/cslauritsen/secretd) | Linux broker that checks peer credentials and an executable-path ACL, asks for approval on every use, and keeps its own encrypted store. | keysteward also runs on macOS, reads from your existing password manager, and does not ask for approval on each use. |
 | [secret-broker](https://github.com/hadilq/secret-broker) | Linux-first broker that runs allowlisted commands under per-profile users and never returns values. | keysteward makes the call for a listed program by default (proxy mode), authorizes by executable path, and uses a password manager as the backend. |
 | [agpass](https://github.com/AndrianBdn/agpass) | macOS tool that scopes secrets per repo and agent session and checks the agent's signature. | keysteward allow-lists the tool that asks, and keeps no store of its own. |
 | [keychain-auth](https://github.com/The-17/keychain-auth) | Checks the calling binary against a policy in front of the OS keychain. | keysteward uses a password manager backend and also refuses interpreter flags, injection variables and starting inside an agent session. |
 | [secret-gate](https://github.com/johnuopini/secret-gate) | Daemon that asks a human to approve each use over chat and needs a 1Password Connect server. | keysteward needs no server and no per-use approval, and checks the caller. |
-| [op-cache](https://github.com/PatrickTulskie/op-cache) | Caches 1Password reads to cut repeated prompts, socket protected by file permissions. | keysteward identifies the caller, so a same-user process that is not listed cannot read. |
+| [op-cache](https://github.com/PatrickTulskie/op-cache) | Caches 1Password reads to cut repeated prompts, socket protected by file permissions. | keysteward checks which program is calling. On macOS this stops accidental use, not software running under your account that sets out to pass. |
 | [1Password op run and shell plugins](https://developer.1password.com/docs/cli/shell-plugins) | Inject secrets into a child process environment. | Environment variables can be read by other same-user processes, and there is no caller allow-list; keysteward's proxy mode keeps the key out of the program by default. |
 | [agent-secret](https://github.com/kovyrin/agent-secret) | Injects secrets into a child process on macOS, asks for approval per command by default, and publishes signed and notarized releases. | keysteward asks once per start and also runs on Linux. |
 | [agentcordon](https://github.com/agentcordon/agentcordon) | A proxy with its own server and its own vault, AGPL licensed. | keysteward has no server, reads from your existing password manager and has zero runtime dependencies. |
 | [aquaman](https://github.com/tech4242/aquaman) | A proxy, or exec injection, drawing from several vaults. | keysteward adds a per-program allow-list judged by real path. |
 | [keyferryx](https://github.com/Indosaram/keyferryx) | Hash-pinned child programs and its own store; it was not released at the time of reading. | keysteward is released and keeps no store. |
-| [secretless](https://opena2a.org/secretless) | A policy broker with hooks. | keysteward names the calling process through the kernel. |
+| [secretless](https://opena2a.org/secretless) | A policy broker with hooks. | keysteward checks which program is calling (on macOS this guards against accidents). |
 
 ## Install
 

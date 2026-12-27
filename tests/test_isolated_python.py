@@ -204,7 +204,7 @@ def test_a_non_python_sanctioned_tool_needs_no_python_flags(short_dir):
 def shell_verdict(short_dir, exe_name: str, **options):
     """A process whose executable is `short_dir/exe_name` and whose argv names a tool."""
     tool = short_dir / "build.sh"
-    tool.write_text("#!/bin/bash\n")
+    tool.write_text(f"#!/usr/bin/env {exe_name}\n")
     tool.chmod(0o755)
     exe = short_dir / exe_name
     exe.write_text("")
@@ -331,7 +331,7 @@ def test_the_variables_that_make_a_shell_read_a_file_are_injection_variables(nam
 def login_verdict(short_dir, exe_name, argv0):
     """A pinned interpreter run on a listed script with `argv0` as its argv[0]."""
     tool = short_dir / "build.sh"
-    tool.write_text("#!/bin/sh\n")
+    tool.write_text(f"#!/usr/bin/env {exe_name}\n")
     tool.chmod(0o755)
     exe = short_dir / exe_name
     exe.write_text("")

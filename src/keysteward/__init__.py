@@ -1,4 +1,4 @@
-"""keysteward: a local credential broker for named secrets, served only to sanctioned tools."""
+"""keysteward: a local credential broker for named secrets, served to the programs you list."""
 
 from importlib.metadata import PackageNotFoundError, version
 

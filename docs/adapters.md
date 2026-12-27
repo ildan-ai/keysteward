@@ -1,6 +1,6 @@
 # Adapters
 
-The core holds keys in memory. It identifies the caller from kernel facts. It scopes each listed program to its services. For a proxy service, it makes the upstream HTTPS call itself.
+The core holds keys in memory. It checks which program is calling (on macOS this guards against accidents and is not a boundary against software running under your account). It scopes each listed program to its services. For a proxy service, it makes the upstream HTTPS call itself.
 
 The core has no loopback target, no TLS interception, no HTTP listener and no exec wrapper. Anything beyond that lives at the edge, as an example.
 
