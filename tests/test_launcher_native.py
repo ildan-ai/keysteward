@@ -472,15 +472,20 @@ def test_the_same_forgery_passes_the_argv_reading_rules_so_the_proof_can_fail(
         def release(self) -> None:
             self.inner.release()
 
+    # Those rules count a script only when its first line names the interpreter
+    # running it, so the control lists a file that does.
+    listed = live.bin / "listed.py"
+    listed.write_text("#!/usr/bin/env python3\n")
+    listed.chmod(0o755)
     old = Rig(
         short_dir,
         pbase.PeerVerifier(
             ArgvReading(),
-            live.sanctioned,
+            {"tool": str(listed)},
             os.getuid(),
             interpreter_roots=("/",),
         ),
-        scopes={name: tuple(FIVE) for name in live.sanctioned},
+        scopes={"tool": tuple(FIVE)},
         name="old",
     )
     try:
@@ -492,7 +497,7 @@ def test_the_same_forgery_passes_the_argv_reading_rules_so_the_proof_can_fail(
                 base_interpreter(),
                 "-I",
                 str(script),
-                str(live.tool),
+                str(listed),
                 old.path,
                 "x" * 400,
             ],

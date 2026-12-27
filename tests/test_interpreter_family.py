@@ -155,4 +155,3 @@ def test_a_symlink_to_the_tool_is_judged_by_the_file_it_names(short_dir):
 
 def test_the_reason_word_is_on_the_closed_list():
     assert "interpreter-mismatch" in pbase.PATH_REASONS
-
