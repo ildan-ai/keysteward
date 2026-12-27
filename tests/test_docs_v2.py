@@ -250,8 +250,9 @@ def test_the_changelog_section_is_for_the_version_in_the_project_file():
     lines = text("CHANGELOG.md").splitlines()
     headings = [ln.strip() for ln in lines if ln.startswith("## [")]
     assert headings[0] == f"## [{version}]"
-    assert headings[1] == f"## [{RENAME_RELEASE}]"
-    assert headings[2] == "## [2.0.0]"
+    assert headings[1] == "## [3.1.0]"
+    assert headings[2] == f"## [{RENAME_RELEASE}]"
+    assert headings[3] == "## [2.0.0]"
 
 
 @pytest.mark.parametrize(
@@ -287,8 +288,8 @@ def test_the_changelog_names_each_removed_command(old):
     assert f"`{old}`" in changelog_section(RENAME_RELEASE)
 
 
-def test_the_release_version_is_3_1_0_everywhere_it_is_stated():
+def test_the_release_version_is_3_1_1_everywhere_it_is_stated():
     with (REPO / "pyproject.toml").open("rb") as handle:
         project = tomllib.load(handle)["project"]
-    assert project["version"] == "3.1.0"
+    assert project["version"] == "3.1.1"
     assert project["name"] == "keysteward"

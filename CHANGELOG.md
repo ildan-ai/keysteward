@@ -2,6 +2,16 @@
 
 All notable changes are recorded here. The format follows Keep a Changelog and the project follows Semantic Versioning.
 
+## [3.1.1]
+
+### Changed
+
+- On macOS a listed script run by an interpreter counts only when the script's first line names that interpreter. A listed script with no `#!` line is now refused, with `why=interpreter-mismatch`. Give each listed script a `#!` line before you upgrade.
+
+### Documentation
+
+- Corrected: on macOS the list of programs helps prevent accidental use and is not a barrier against software running under your account. Earlier releases described it as stronger than that. The README, the security policy and the threat model state the limit. This release does not remove it.
+
 ## [3.1.0]
 
 This release adds an hourly budget and a label for each agent session, a verb that cuts one session off, a verb that adds a key to the config, and two settings for the proxy's call rate. With the new config keys absent, the service admits and refuses exactly as 3.0.0 does, and the client contract stays at version 2.

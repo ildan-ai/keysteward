@@ -1,4 +1,8 @@
-"""Peer identity: the process facts, the inspector interface and the walk."""
+"""Peer identity: the process facts, the inspector interface and the walk.
+
+On macOS the walk guards against accidental use. It is not a security boundary
+against software running as the same user.
+"""
 
 from __future__ import annotations
 
@@ -89,6 +93,10 @@ def harmless_flags(name: str) -> "frozenset[str]":
 
 INTERPRETER = re.compile(r"^(python[\d.]*|node|bash|sh|zsh|dash|ruby|perl)$")
 PYTHON_PROGRAM = re.compile(r"^python[\d.]*$")
+# /bin/sh is bash or dash underneath on the systems this layer serves.
+SH_BINARIES = frozenset({"sh", "bash", "dash"})
+# No supported kernel honours a longer first line.
+FIRST_LINE_MAX = 512
 # A Python tool the broker sanctions must run isolated: -I alone, or -E with -s and
 # -P. -E alone still reads the user site (a .pth file there runs code) and puts the
 # script's own folder first on sys.path, where a file can shadow a standard module.
@@ -212,6 +220,7 @@ PATH_REASONS = (
     "interpreter-flag",
     "not-isolated",
     "interpreter-untrusted",
+    "interpreter-mismatch",
     "script-path",
     "login-shell",
     "env",
@@ -253,10 +262,59 @@ def is_trusted_program(program: str, uid: int, name: str) -> bool:
 
 NOT_ISOLATED = "not-isolated"
 UNTRUSTED = "interpreter-untrusted"
+MISMATCH = "interpreter-mismatch"
+
+
+def first_line_interpreter(path: str) -> Optional[str]:
+    """The interpreter the file's `#!` line names, or None when that is not certain."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        head = os.read(fd, FIRST_LINE_MAX + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    line = head.partition(b"\n")[0]
+    if not line.startswith(b"#!") or len(line) > FIRST_LINE_MAX:
+        return None
+    words = re.split(rb"[ \t]+", line[2:].strip(b" \t"))
+    if os.path.basename(words[0]) == b"env":
+        words = words[1:]
+        # `-S` takes its string attached or as the next word.
+        if words and words[0].startswith(b"-S"):
+            words = [word for word in (words[0][2:], *words[1:]) if word]
+        # Any other env option or an assignment could change what runs.
+        if not words or words[0].startswith(b"-") or b"=" in words[0]:
+            return None
+    name = os.path.basename(words[0]).decode(errors="replace").lower()
+    return name if INTERPRETER.match(name) else None
+
+
+def runs_first_line(running: str, path: str) -> bool:
+    """True when the interpreter called `running` is the one the file at `path` names.
+
+    Handed another language's file, an interpreter does not run that file's
+    program.
+    """
+    named = first_line_interpreter(path)
+    if named is None:
+        return False
+    if PYTHON_PROGRAM.match(named):
+        return bool(PYTHON_PROGRAM.match(running))
+    return running in (SH_BINARIES if named == "sh" else {named})
 
 
 class PathRules:
-    """macOS and Windows: a program, or the script an interpreter was given, by real path."""
+    """macOS and Windows: a program, or the script an interpreter was given, by real path.
+
+    On macOS this guards against accidental use and is not a security boundary
+    against software running as the same user.
+    """
 
     explains = True
     # The reason when the walk ends with no program matched and nothing to name.
@@ -285,9 +343,11 @@ class PathRules:
         if isinstance(program, str):
             tool = self._sanctioned_tool(program)
             if tool is not None:
-                # A sanctioned tool run by Python counts only when the interpreter
-                # is isolated and trusted.
-                problem = self._python_run_problem(info)
+                # A tool run by an interpreter counts only when the interpreter
+                # is trusted, isolated where it can be, and the one the file names.
+                problem = self._python_run_problem(info) or self._mismatch(
+                    info, program
+                )
                 if problem is not None:
                     return Step(why=problem)
                 return Step(tool=tool)
@@ -326,6 +386,13 @@ class PathRules:
                 return None
             return name
         return None
+
+    def _mismatch(self, info: ProcInfo, program: str) -> Optional[str]:
+        running = os.path.basename(os.path.realpath(info.exec_path)).lower()
+        # Any other executable is itself the program that matched.
+        if not INTERPRETER.match(running) or runs_first_line(running, program):
+            return None
+        return MISMATCH
 
     def _python_run_is_sound(self, info: ProcInfo) -> bool:
         return self._python_run_problem(info) is None

@@ -1,6 +1,6 @@
 # Quickstart
 
-A local credential broker holds your keys in memory and answers only the programs you list. This walks through install, a config with generic names, a rehearsal run that reads nothing from your password manager, and a real run. The commands are the same on macOS and Linux. Windows does not serve in this release; see the README. On Linux the start needs kernel 6.5 or later (for `SO_PEERPIDFD`) and Yama `ptrace_scope` 2 (`sysctl kernel.yama.ptrace_scope`); an older kernel is refused with its reason, which names the version it found.
+A local credential broker holds your keys in memory and answers the programs you list. On macOS that list guards against accidental use and is not a barrier against software running under your account; see [the threat model](threat-model.md). This walks through install, a config with generic names, a rehearsal run that reads nothing from your password manager, and a real run. The commands are the same on macOS and Linux. Windows does not serve in this release; see the README. On Linux the start needs kernel 6.5 or later (for `SO_PEERPIDFD`) and Yama `ptrace_scope` 2 (`sysctl kernel.yama.ptrace_scope`); an older kernel is refused with its reason, which names the version it found.
 
 ## 1. Install
 
@@ -42,7 +42,7 @@ Start the tool as a script, by its absolute path, and nothing else:
 
 If the tool still counts as unlisted, the log line for the refused request says why (see "If a request is refused").
 
-The interpreter must also be one the broker trusts: either a path you list in `interpreters` in the config (below), or an install under the system folders `/opt/homebrew`, `/usr/local`, `/usr/bin`, `/bin`, the python.org framework and the Command Line Tools. Both the file the kernel ran and the path it was started as (`env python3` finds it through your `PATH`) are held to that rule, so a venv put first on `PATH` is refused. A venv is accepted only when its exact path is in `interpreters`; an unlisted venv is refused even inside a system folder. A Python process that is not the listed script, such as a child the listed script starts, is not held to this. On macOS, a listed tool run by another interpreter (bash, sh, zsh, dash, node, ruby, perl) counts only when that interpreter's file is in the same folders, owned by you or root and writable by no one else: a program of the caller's own, given an interpreter's name, is refused. A zsh tool must also be started with `-f`, so its startup files are not read (first line `#!/bin/zsh -f`).
+The interpreter must also be one the broker trusts: either a path you list in `interpreters` in the config (below), or an install under the system folders `/opt/homebrew`, `/usr/local`, `/usr/bin`, `/bin`, the python.org framework and the Command Line Tools. Both the file the kernel ran and the path it was started as (`env python3` finds it through your `PATH`) are held to that rule, so a venv put first on `PATH` is refused. A venv is accepted only when its exact path is in `interpreters`; an unlisted venv is refused even inside a system folder. A Python process that is not the listed script, such as a child the listed script starts, is not held to this. On macOS, a listed tool run by another interpreter (bash, sh, zsh, dash, node, ruby, perl) counts only when that interpreter's file is in the same folders, owned by you or root and writable by no one else: a program of the caller's own, given an interpreter's name, is refused. On macOS, a listed file run by any interpreter, Python included, counts only when its first line names that interpreter (`#!/path/to/name` or `#!/usr/bin/env [-S] name`; a `sh` line also allows bash and dash), and a listed file with no `#!` line is refused. A zsh tool must also be started with `-f`, so its startup files are not read (first line `#!/bin/zsh -f`).
 
 ## 2. Write a config
 
@@ -204,7 +204,7 @@ keysteward get EXAMPLE_TOOL_KEY | my-batcher --key-from-stdin
 
 `get` on a proxy service is refused as `proxy-only`: the daemon makes that call. `request` on a get service is refused with its reason, which names the service as a get service and says to ask with `get`.
 
-A process that is not on the list gets `peer-refused`. A service the program is not listed for gets `peer-refused` too, and the broker's log line ends with `why=scope`. A name that is not configured gets `unknown-service`. After the cap, every request gets `expired`. A request past a read limit gets `rate-limited`; the log line for it ends with `limit=hour` or `limit=service-minute`, and the client prints `keysteward refused the request (rate-limited)` with no start hint.
+A process that is not on the list gets `peer-refused`. This catches mistakes; on macOS it does not stop software running under your account that sets out to pass as a listed program. A service the program is not listed for gets `peer-refused` too, and the broker's log line ends with `why=scope`. A name that is not configured gets `unknown-service`. After the cap, every request gets `expired`. A request past a read limit gets `rate-limited`; the log line for it ends with `limit=hour` or `limit=service-minute`, and the client prints `keysteward refused the request (rate-limited)` with no start hint.
 
 ## Adding a key later
 
@@ -259,6 +259,7 @@ The caller always gets only `peer-refused`. The broker's log line for a refused 
 | `interpreter-flag` | An interpreter was started with a flag that runs other code, such as `-m` or `-c`. Run the listed script file by its absolute path. |
 | `not-isolated` | A listed Python tool was started without `-I` (or `-E -s -P`), or a listed zsh tool without `-f`. Put the flag on the tool's first line. |
 | `interpreter-untrusted` | The interpreter is not one the broker trusts: outside the system folders and not in `interpreters`, in a venv that is not listed, or writable by someone else. List its exact path in `interpreters`. |
+| `interpreter-mismatch` | The interpreter running a listed file is not the one its first line names, or that line does not settle it: no `#!` line, one that cannot be read or is longer than 512 bytes, or an `env` option other than `-S`. Run the tool by its own path, or give it a first line that names its interpreter. |
 | `script-path` | The tool was named by a relative path. Run it by its absolute path. |
 | `login-shell` | The tool was run by a login shell (a first argument that starts with a dash). Run it from a plain shell. |
 | `env` | A process in the chain carries an injection variable, such as `PYTHONPATH`, `DYLD_*` or `LD_*`. Unset it. |

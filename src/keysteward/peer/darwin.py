@@ -1,5 +1,9 @@
 """macOS peer facts, read from the kernel: the kernel's view of a message
-sender and of a process."""
+sender and of a process.
+
+The argument vector and the environment names are not a fixed record from the
+program's start and are not proof of what it runs.
+"""
 
 from __future__ import annotations
 

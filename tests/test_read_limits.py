@@ -1047,6 +1047,8 @@ PATH_METHODS = (".open", ".write_text", ".write_bytes", ".touch", ".unlink", ".r
 # which `start` and the daemon only read; a new call fails this list and needs a look.
 KNOWN_FILE_CALLS = {
     "audit: os.open(tmp)",
+    # The peer check reads a listed script's first line: read only, no link-follow.
+    "base: os.open(path)",
     "audit: os.replace(tmp)",
     "audit: os.unlink(tmp)",
     "cli: open(os.open(tmp, flags, 384))",
