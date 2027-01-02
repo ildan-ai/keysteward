@@ -95,6 +95,16 @@ LIMIT_BOUNDS = (
     "session-hour",
     "pool-hour",
 )
+# The bounds the answer itself names, as `reason`: the call and connection limits a
+# caller can act on. The time and size bounds of one request stay in the audit line.
+REPLY_BOUNDS = (
+    "broker-connections",
+    "program-connections",
+    "service-minute",
+    "hour",
+    "session-hour",
+    "pool-hour",
+)
 
 
 class Malformed(Exception):
@@ -961,7 +971,7 @@ class ProxyHandler:
         except Refusal as refusal:
             outcome.result = refusal.code
             outcome.bound = refusal.bound
-            self._answer_code(out, refusal.code)
+            self._answer_code(out, refusal.code, refusal.bound)
         except TimeoutError:
             # The client stopped reading: the request is aborted and the slot goes back.
             outcome.result = "limit"
@@ -1189,9 +1199,14 @@ class ProxyHandler:
     def _write(out: Sink, data: bytes) -> None:
         out.write(data, WRITE_SECONDS)
 
-    def _answer_code(self, out: Sink, code: str) -> None:
+    def _answer_code(self, out: Sink, code: str, bound: str = "") -> None:
+        reply: Dict[str, object] = {"ok": False, "code": code}
+        # Which limit was full, as one word of the closed list: never a count, a
+        # session label or anything about another caller.
+        if code in ("limit", "busy") and bound in REPLY_BOUNDS:
+            reply["reason"] = bound
         try:
-            self._write(out, json.dumps({"ok": False, "code": code}).encode() + b"\n")
+            self._write(out, json.dumps(reply).encode() + b"\n")
         except OSError:
             pass
 

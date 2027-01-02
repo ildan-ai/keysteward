@@ -34,8 +34,8 @@ HOUR = "proxy_max_per_hour"
 MINUTE = "proxy_max_per_minute"
 SESSION = "session_max_per_hour"
 NONE = "no_session_max_per_hour"
-HOUR_MESSAGE = f"{HOUR} must be a whole number from 1 to 4800"
-MINUTE_MESSAGE = f"{MINUTE} must be a whole number from 1 to 240"
+HOUR_MESSAGE = f"{HOUR} must be a whole number from 1 to 12000"
+MINUTE_MESSAGE = f"{MINUTE} must be a whole number from 1 to 600"
 NEEDS = "a proxy rate above the default (1200 an hour, 60 a minute) also needs "
 HOME = [f"{HOUR} = 3000", f"{MINUTE} = 180", f"{SESSION} = 1000", f"{NONE} = 200"]
 
@@ -92,13 +92,13 @@ def spread(rig, calls, grant=None):
 # ------------------------------ the keys ------------------------------
 
 
-@pytest.mark.parametrize("value", [1, 1200, 4800])
+@pytest.mark.parametrize("value", [1, 1200, 12000])
 def test_the_hour_key_accepts_one_to_the_ceiling(short_dir, value):
     config = load(short_dir, f"{HOUR} = {value}", *budgets(session=1))
     assert rate_of(config) == (value, 60)
 
 
-@pytest.mark.parametrize("value", [1, 60, 240])
+@pytest.mark.parametrize("value", [1, 60, 600])
 def test_the_minute_key_accepts_one_to_the_ceiling(short_dir, value):
     config = load(short_dir, f"{MINUTE} = {value}", *budgets())
     assert rate_of(config) == (1200, value)
@@ -109,8 +109,8 @@ BAD = ["0", "-1", '"100"', "100.0", "true", "false", "[100]"]
 
 @pytest.mark.parametrize(
     "key, literal, message",
-    [(HOUR, x, HOUR_MESSAGE) for x in [*BAD, "4801"]]
-    + [(MINUTE, x, MINUTE_MESSAGE) for x in [*BAD, "241"]],
+    [(HOUR, x, HOUR_MESSAGE) for x in [*BAD, "12001"]]
+    + [(MINUTE, x, MINUTE_MESSAGE) for x in [*BAD, "601"]],
 )
 def test_a_wrong_value_stops_check_start_and_the_daemon_before_any_backend_call(
     short_dir, monkeypatch, capsys, key, literal, message
@@ -302,7 +302,7 @@ SHOWN = [
 def rate_line(hour, minute):
     return (
         f"proxy rate: {hour} calls an hour, {minute} a minute per service; "
-        "max 4800 and 240"
+        "max 12000 and 600" + (" [above default]" if hour > 1200 or minute > 60 else "")
     )
 
 
@@ -354,8 +354,8 @@ def test_status_prints_both_numbers(
 @pytest.mark.parametrize(
     "rate",
     [
-        {"hour": 4801, "service_minute": 60},
-        {"hour": 1200, "service_minute": 241},
+        {"hour": 12001, "service_minute": 60},
+        {"hour": 1200, "service_minute": 601},
         {"hour": 0, "service_minute": 60},
         {"hour": True, "service_minute": 60},
         {"hour": 1200},

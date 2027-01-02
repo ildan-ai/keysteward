@@ -411,12 +411,12 @@ def test_start_prints_a_configured_ceiling_next_to_the_limits_line(
     assert cli.start() == 0
     assert (
         "out",
-        "proxy connections: 12 at once (config), 4 per program (default); max 16",
+        "proxy connections: 12 at once (config), 4 per program (default); max 16 [above default]",
     ) in events
     assert events.index(
         (
             "out",
-            "proxy connections: 12 at once (config), 4 per program (default); max 16",
+            "proxy connections: 12 at once (config), 4 per program (default); max 16 [above default]",
         )
     ) < events.index(("launch",))
 

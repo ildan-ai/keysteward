@@ -9,7 +9,7 @@ import shutil
 import sys
 import tomllib
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from keysteward import family
 from keysteward.errors import BrokerError, NoConfigFile
@@ -44,12 +44,13 @@ MAX_SERVICES = 16
 # as a flag.
 ACCOUNT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,127}")
 # The proxy's two rates and their ceilings. A ceiling fixed in the code and read
-# from nowhere else still holds when the config file is hostile. Each default is
-# the `ProxyLimits` one.
+# from nowhere else still holds when the config file is hostile. It is an
+# emergency maximum, far above real use, so that raising a limit takes a settings
+# edit and a restart and no release. Each default is the `ProxyLimits` one.
 PROXY_HOUR_KEY = "proxy_max_per_hour"
-PROXY_CEILING_PER_HOUR = 4800
+PROXY_CEILING_PER_HOUR = 12000
 PROXY_MINUTE_KEY = "proxy_max_per_minute"
-PROXY_CEILING_PER_MINUTE = 240
+PROXY_CEILING_PER_MINUTE = 600
 CONFIG_KEYS = frozenset(
     {
         "services",
@@ -768,11 +769,14 @@ def _limits(raw: Dict[str, Any]) -> ProxyLimits:
 
 
 def _budgeted_rate(
-    limits: ProxyLimits, session_cap: Optional[int], no_session_cap: Optional[int]
+    limits: ProxyLimits,
+    session_cap: Optional[int],
+    no_session_cap: Optional[int],
+    program_budgets: Mapping[str, int],
 ) -> None:
-    """A rate above the default needs both budgets, a session's at most half the hour.
+    """A rate above the default needs both budgets, and no pool over half the hour.
 
-    Without them one runaway session could take the whole raised number.
+    Without them one runaway session or caller could take the whole raised number.
     """
     if (
         limits.per_hour <= DEFAULT_LIMITS.per_hour
@@ -788,11 +792,17 @@ def _budgeted_rate(
             f"{' and '.join(missing)}"
         )
     half = limits.per_hour // 2
-    if session_cap > half:
-        raise BrokerError(
-            f"{SESSION_KEY} must be at most {half}, half of the proxy's calls an "
-            "hour, when the proxy rate is above the default"
-        )
+    pools = [(SESSION_KEY, session_cap), (NO_SESSION_KEY, no_session_cap)]
+    pools += [
+        (f"sanctioned.{name}.{PROGRAM_BUDGET_KEY}", budget)
+        for name, budget in program_budgets.items()
+    ]
+    for key, cap in pools:
+        if cap > half:
+            raise BrokerError(
+                f"{key} must be at most {half}, half of the proxy's calls an "
+                "hour, when the proxy rate is above the default"
+            )
 
 
 def _user_sid(raw: Dict[str, Any]) -> str:
@@ -938,7 +948,7 @@ def config_from_raw(raw: Dict[str, Any], win: Optional[Win32] = None) -> Config:
         if NO_SESSION_KEY in raw
         else None
     )
-    _budgeted_rate(limits, session_cap, no_session_cap)
+    _budgeted_rate(limits, session_cap, no_session_cap, program_budgets)
     markers: Tuple[str, ...] = ()
     if "agent_env_markers" in raw:
         markers = _name_list(raw, "agent_env_markers", AGENT_MARKER_NAME, 64)

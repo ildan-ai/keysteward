@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "keysteward"
-version = "3.1.1"
+version = "3.2.0"
 description = "A local credential broker for named secrets: it serves them to the programs you list."
 readme = "README.md"
 license = { text = "Apache-2.0" }

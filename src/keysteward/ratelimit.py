@@ -24,10 +24,12 @@ HAND_OUT_CEILING = 1200
 HAND_OUT_KEY = "hand_out_max_per_hour"
 # The hourly budget of one session, of the callers with no session, and of a
 # listed program's own pool. Each is optional: absent means no cap, which is how
-# the broker behaved before sessions. The ceiling is the proxy's own hour.
+# the broker behaved before sessions. The ceiling is half of the proxy's highest
+# hour, far above real use: it bounds a hostile file, and an operator's raise
+# stays a settings edit.
 SESSION_KEY = "session_max_per_hour"
 NO_SESSION_KEY = "no_session_max_per_hour"
-SESSION_CEILING = 1200
+SESSION_CEILING = 6000
 
 
 def checked_limit(key: str, value: object, ceiling: int, floor: int = 1) -> int:
