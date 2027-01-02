@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from keysteward import cuts as cutfile
 from keysteward.errors import BrokerError
+from keysteward.ratelimit import SESSION_CEILING
 
 USAGE = "usage: keysteward cut-session <LABEL>"
 LABEL = re.compile(r"s[0-9]{1,6}|p[0-9]{1,2}|detached|none|overflow")
@@ -67,7 +68,7 @@ def read_sessions(data: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
         _whole(item.get("used"), 0, 10**9)
         cap = item.get("cap")
         if cap is not None:
-            _whole(cap, 1, 1200)
+            _whole(cap, 1, SESSION_CEILING)
         services = item.get("services")
         if not isinstance(services, list) or not all(
             isinstance(name, str) and SERVICE_NAME.fullmatch(name) for name in services

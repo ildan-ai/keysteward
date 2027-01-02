@@ -484,7 +484,7 @@ def test_a_proxied_call_over_the_cap_is_limit_with_the_bound_and_no_connection(r
     roundtrip(_Path(made), v2_line(b"{}") + b"{}")
     connects = len(made.upstream.connects)
     refused = roundtrip(_Path(made), v2_line(b"{}") + b"{}")
-    assert refused == b'{"ok": false, "code": "limit"}\n'
+    assert refused == b'{"ok": false, "code": "limit", "reason": "session-hour"}\n'
     assert len(made.upstream.connects) == connects
     assert made.audits()[-1].endswith("result=limit limit=session-hour session=s1")
 

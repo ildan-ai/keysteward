@@ -40,16 +40,16 @@ def test_the_keys_are_read_when_set(short_dir):
 
 
 @pytest.mark.parametrize("key", ["session_max_per_hour", "no_session_max_per_hour"])
-@pytest.mark.parametrize("value", [0, 1201, -5, True, 1.5, "400"])
+@pytest.mark.parametrize("value", [0, 6001, -5, True, 1.5, "400"])
 def test_each_cap_key_is_refused_outside_its_bounds_and_never_clamped(
     short_dir, key, value
 ):
     with pytest.raises(BrokerError) as info:
         load(short_dir, **{key: value})
-    assert str(info.value) == f"{key} must be a whole number from 1 to 1200"
+    assert str(info.value) == f"{key} must be a whole number from 1 to 6000"
 
 
-@pytest.mark.parametrize("value", [1, 1200])
+@pytest.mark.parametrize("value", [1, 6000])
 def test_the_bounds_themselves_are_accepted(short_dir, value):
     assert load(short_dir, session_max_per_hour=value).session_max_per_hour == value
 
@@ -79,7 +79,7 @@ def test_a_program_entry_may_carry_its_own_budget(short_dir):
     assert loaded.program_budgets == {"feed": 100}
 
 
-@pytest.mark.parametrize("value", ["0", "1201", "true", "1.5", '"9"'])
+@pytest.mark.parametrize("value", ["0", "6001", "true", "1.5", '"9"'])
 def test_a_program_budget_outside_its_bounds_is_refused(short_dir, value):
     path = mixed_config(short_dir, {"feed": ["H1"]})
     path.write_text(

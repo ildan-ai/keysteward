@@ -325,7 +325,8 @@ def test_the_13th_connection_of_one_program_at_limit_12_is_limit_with_the_body_u
     rig = pinned_rig(connections=16, per_tool_connections=12)
     hold(rig, "tool", 12)
     sink = send_unread(rig, "tool")
-    assert decode(sink.data)[0] == {"ok": False, "code": "limit"}
+    refused = {"ok": False, "code": "limit", "reason": "program-connections"}
+    assert decode(sink.data)[0] == refused
     assert audit_of(rig).endswith("result=limit limit=program-connections session=-")
     assert rig.upstream.connects == []
 
@@ -334,7 +335,8 @@ def test_a_second_program_at_a_full_total_is_busy_with_the_total_named():
     rig = pinned_rig(connections=16, per_tool_connections=16)
     hold(rig, "tool", 16)
     sink = send_unread(rig, "other")
-    assert decode(sink.data)[0] == {"ok": False, "code": "busy"}
+    refused = {"ok": False, "code": "busy", "reason": "broker-connections"}
+    assert decode(sink.data)[0] == refused
     assert audit_of(rig).endswith("result=busy limit=broker-connections session=-")
 
 
@@ -351,7 +353,7 @@ def test_the_start_summary_shows_both_numbers_and_the_one_program_note(
     path = proxy_toml(short_dir, "max_proxy_connections = 16", f"{PER_PROGRAM} = 12")
     lines = summary_lines(capsys, cfg.load_config(str(path)))
     assert (
-        "proxy connections: 16 at once (config), 12 per program (config); max 16"
+        "proxy connections: 16 at once (config), 12 per program (config); max 16 [above default]"
         in lines
     )
     assert "one program can hold every proxy connection" not in lines
@@ -580,7 +582,8 @@ def test_a_program_holding_every_slot_does_not_starve_a_hand_out_read(short_dir)
         other = connect(held)
         sockets.append(other)
         other.sendall(v2_line(body_len=10))
-        assert json.loads(read_line(other)) == {"ok": False, "code": "busy"}
+        refused = {"ok": False, "code": "busy", "reason": "broker-connections"}
+        assert json.loads(read_line(other)) == refused
         assert wait_for(
             lambda: any(
                 "result=busy limit=broker-connections" in line for line in held.lines
@@ -935,7 +938,10 @@ def test_the_start_line_prints_the_effective_idle_bound(short_dir, monkeypatch, 
     path = proxy_toml(short_dir, f"{IDLE} = 600")
     events = start_in_process(monkeypatch, short_dir, path)
     assert cli.start() == 0
-    assert ("out", "proxy idle: 600 seconds (config; max 900)") in events
+    assert (
+        "out",
+        "proxy idle: 600 seconds (config; max 900) [above default]",
+    ) in events
 
 
 def test_the_summary_prints_the_default_idle_bound(short_dir, capsys):

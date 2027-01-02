@@ -438,9 +438,20 @@ def state_dir_owner_problem(path: str) -> Optional[str]:
     return None
 
 
+def _mark(*pairs: Tuple[Optional[float], float]) -> str:
+    """The mark a line carries when a number on it is above the one that ships."""
+    raised = any(value is not None and value > shipped for value, shipped in pairs)
+    return " [above default]" if raised else ""
+
+
 def _print_session_budgets(loaded: Config) -> None:
     """The effective session budgets and the platform log, in lines `start` and `check` share."""
+    from keysteward.config import DEFAULT_LIMITS
     from keysteward.platlog import platform_present
+
+    # A budget ships absent, so it counts as raised when it lets one pool take
+    # more than the whole shipped hour.
+    hour = DEFAULT_LIMITS.per_hour
 
     def shown(value: Optional[int]) -> str:
         return f"{value} an hour" if value is not None else "no cap"
@@ -455,12 +466,17 @@ def _print_session_budgets(loaded: Config) -> None:
             f"session budget: {shown(loaded.session_max_per_hour)} for each agent "
             f"session; {shown(loaded.no_session_max_per_hour)} for callers with no "
             "session"
+            + _mark(
+                (loaded.session_max_per_hour, hour),
+                (loaded.no_session_max_per_hour, hour),
+            )
         )
     for position, name in enumerate(loaded.sanctioned, start=1):
         if name in loaded.program_budgets:
             _say(
                 f"  program pool p{position} ({name}): "
                 f"{loaded.program_budgets[name]} an hour for callers with no session"
+                + _mark((loaded.program_budgets[name], hour))
             )
     # The cap counts proxied calls too, so it is warned about only where no
     # service is proxied and the read limiter's total is the bound it meets.
@@ -481,7 +497,13 @@ def _print_summary(loaded: Config) -> None:
     picture from either verb.
     """
     from keysteward import config as cfg
-    from keysteward.ratelimit import HOUR_CEILING, SERVICE_MINUTE_CEILING
+    from keysteward.ratelimit import (
+        HAND_OUT_PER_HOUR,
+        HOUR_CEILING,
+        PER_SERVICE_PER_MINUTE,
+        SERVICE_MINUTE_CEILING,
+        TOTAL_PER_HOUR,
+    )
 
     _say("sanctioned tools this start will serve:")
     for name, path in sorted(loaded.sanctioned.items()):
@@ -509,12 +531,17 @@ def _print_summary(loaded: Config) -> None:
         f"({hour_source}, ceiling {HOUR_CEILING}), "
         f"{loaded.max_reads_per_service_per_minute} reads a minute per service "
         f"({minute_source}, ceiling {SERVICE_MINUTE_CEILING})"
+        + _mark(
+            (loaded.max_reads_per_hour, TOTAL_PER_HOUR),
+            (loaded.max_reads_per_service_per_minute, PER_SERVICE_PER_MINUTE),
+        )
     )
     from keysteward.ratelimit import HAND_OUT_CEILING
 
     _say(
         f"hand-out limit: {loaded.hand_out_max_per_hour} reads an hour per service "
         f"({loaded.hand_out_source}, ceiling {HAND_OUT_CEILING})"
+        + _mark((loaded.hand_out_max_per_hour, HAND_OUT_PER_HOUR))
     )
     # A bound that cannot be reached is warned about, never refused: the three
     # keys stay independent and the smallest one wins.
@@ -535,7 +562,11 @@ def _print_summary(loaded: Config) -> None:
         _say(f"hand_out_max_per_hour {loaded.hand_out_max_per_hour} is above {binds}")
     _print_session_budgets(loaded)
     if loaded.proxies:
-        from keysteward.config import IDLE_CEILING, PROXY_CONNECTIONS_CEILING
+        from keysteward.config import (
+            DEFAULT_LIMITS,
+            IDLE_CEILING,
+            PROXY_CONNECTIONS_CEILING,
+        )
 
         _say(_rate_words(loaded.limits.per_hour, loaded.limits.per_service_per_minute))
         _say(
@@ -543,12 +574,20 @@ def _print_summary(loaded: Config) -> None:
             f"({loaded.proxy_connections_source}), "
             f"{loaded.limits.per_tool_connections} per program "
             f"({loaded.proxy_per_program_source}); max {PROXY_CONNECTIONS_CEILING}"
+            + _mark(
+                (loaded.limits.connections, DEFAULT_LIMITS.connections),
+                (
+                    loaded.limits.per_tool_connections,
+                    DEFAULT_LIMITS.per_tool_connections,
+                ),
+            )
         )
         if loaded.limits.per_tool_connections >= loaded.limits.connections:
             _say("one program can hold every proxy connection")
         _say(
             f"proxy idle: {math.ceil(loaded.limits.idle_seconds)} seconds "
             f"({loaded.proxy_idle_source}; max {IDLE_CEILING})"
+            + _mark((loaded.limits.idle_seconds, DEFAULT_LIMITS.idle_seconds))
         )
 
 
@@ -1122,11 +1161,19 @@ def _class_lines(
 
 def _rate_words(hour: int, minute: int) -> str:
     """The proxy rate, in the one line `start`, `check` and `status` share."""
-    from keysteward.config import PROXY_CEILING_PER_HOUR, PROXY_CEILING_PER_MINUTE
+    from keysteward.config import (
+        DEFAULT_LIMITS,
+        PROXY_CEILING_PER_HOUR,
+        PROXY_CEILING_PER_MINUTE,
+    )
 
     return (
         f"proxy rate: {hour} calls an hour, {minute} a minute per service; "
         f"max {PROXY_CEILING_PER_HOUR} and {PROXY_CEILING_PER_MINUTE}"
+        + _mark(
+            (hour, DEFAULT_LIMITS.per_hour),
+            (minute, DEFAULT_LIMITS.per_service_per_minute),
+        )
     )
 
 

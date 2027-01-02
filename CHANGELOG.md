@@ -2,6 +2,23 @@
 
 All notable changes are recorded here. The format follows Keep a Changelog and the project follows Semantic Versioning.
 
+## [3.2.0]
+
+Raising a call limit now takes a settings edit and a restart, never a new release. No default changes.
+
+### Changed
+
+- The code maximums are now emergency bounds far above real use: `proxy_max_per_hour` up to 12,000 (was 4,800), `proxy_max_per_minute` up to 600 (was 240), and `session_max_per_hour`, `no_session_max_per_hour` and a program's `max_per_hour` up to 6,000 (was 1,200).
+- With a proxy rate above the default, no budget may be more than half of the hour. Before, that held for `session_max_per_hour` only. A config with a larger `no_session_max_per_hour` or program `max_per_hour` and a raised rate is now refused at `start`: lower it before you upgrade.
+- A refused proxied request says which limit was full: the answer carries `reason` and `request` prints it after the code. `get` answers do not change.
+- `start` and `check` mark each line that holds a limit above the shipped default with `[above default]`.
+
+### Fixed
+
+- `status` read the per-session counts with its own copy of the old maximum.
+
+Before going back to 3.1.x, lower any limit above that release's maximum, or it refuses the config.
+
 ## [3.1.1]
 
 ### Changed

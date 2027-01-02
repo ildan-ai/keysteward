@@ -235,7 +235,7 @@ def test_a_connection_over_the_total_ceiling_is_busy_with_its_body_unread(make):
             if not chunk:
                 break
             data += chunk
-        assert json.loads(data) == BUSY
+        assert json.loads(data) == {**BUSY, "reason": "broker-connections"}
         assert wait_for(
             lambda: any("result=busy" in line for line in setup.lines), 5
         ), "no audit line recorded the busy refusal"
@@ -267,7 +267,8 @@ def test_the_default_ceiling_still_refuses_the_fifth_tool_connection_as_limit(ma
                 data += chunk
         except socket.timeout:
             pass
-        assert json.loads(data.split(b"\n", 1)[0]) == {"ok": False, "code": "limit"}
+        named = {"ok": False, "code": "limit", "reason": "program-connections"}
+        assert json.loads(data.split(b"\n", 1)[0]) == named
     finally:
         for sock in sockets:
             sock.close()
@@ -411,12 +412,12 @@ def test_start_prints_a_configured_ceiling_next_to_the_limits_line(
     assert cli.start() == 0
     assert (
         "out",
-        "proxy connections: 12 at once (config), 4 per program (default); max 16",
+        "proxy connections: 12 at once (config), 4 per program (default); max 16 [above default]",
     ) in events
     assert events.index(
         (
             "out",
-            "proxy connections: 12 at once (config), 4 per program (default); max 16",
+            "proxy connections: 12 at once (config), 4 per program (default); max 16 [above default]",
         )
     ) < events.index(("launch",))
 

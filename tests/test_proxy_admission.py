@@ -62,7 +62,8 @@ def test_a_tool_at_its_slot_cap_is_refused_before_its_body_is_read(make):
             head = json.loads(data.split(b"\n", 1)[0])
         except ValueError:
             head = None
-        assert head == {"ok": False, "code": "limit"}, (
+        named = {"ok": False, "code": "limit", "reason": "program-connections"}
+        assert head == named, (
             "the fifth connection of one tool was not refused while four held"
             f" their body phase: got {head!r}"
         )
